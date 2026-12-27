@@ -46,4 +46,24 @@ export function getMe() {
   return apiClient.get('/auth/me');
 }
 
+/**
+ * Query which external OAuth2 providers are configured and, when signed in,
+ * which providers are linked to the current user's account.
+ *
+ * @returns {Promise<import('axios').AxiosResponse>}
+ */
+export function getOAuthStatus() {
+  return apiClient.get('/auth/oauth/status');
+}
+
+/**
+ * Start explicit provider linking for the currently signed-in account.
+ *
+ * @param {'google' | 'github'} provider - External sign-in provider identifier.
+ * @returns {Promise<import('axios').AxiosResponse>}
+ */
+export function beginOAuthLink(provider) {
+  return apiClient.post(`/auth/link/${encodeURIComponent(provider)}`, {});
+}
+
 export default apiClient;

@@ -48,6 +48,12 @@
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
+        <!-- ── OAuth 2.0 client (Google / GitHub sign-in) ──────────────── -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-client</artifactId>
+        </dependency>
+
         <!-- ── JPA / Hibernate ─────────────────────────────────────────── -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

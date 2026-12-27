@@ -10,6 +10,12 @@ import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import ma.inpt.cloud.auth.oauth.GitHubOAuth2UserService;
+import ma.inpt.cloud.auth.oauth.OAuth2AuthenticationFailureHandler;
+import ma.inpt.cloud.auth.oauth.OAuth2AuthenticationSuccessHandler;
+import ma.inpt.cloud.auth.oauth.OAuth2ProviderAvailabilityFilter;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -73,7 +79,12 @@ public class SecurityConfig {
      * @throws Exception if configuration fails
      */
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            ClientRegistrationRepository clientRegistrationRepository,
+            GitHubOAuth2UserService gitHubOAuth2UserService,
+            OAuth2AuthenticationSuccessHandler successHandler,
+            OAuth2AuthenticationFailureHandler failureHandler) throws Exception {
 
         http
             // ── CSRF ─────────────────────────────────────────────────────
@@ -107,6 +118,23 @@ public class SecurityConfig {
             // ── Disable unused auth mechanisms ────────────────────────────
             .formLogin(form -> form.disable())
             .httpBasic(basic -> basic.disable())
+
+            // OAuth endpoints are kept under /api so the existing Vite and
+            // Nginx API proxies route both authorization and callback traffic
+            // to this service.
+            .addFilterBefore(
+                new OAuth2ProviderAvailabilityFilter(clientRegistrationRepository),
+                OAuth2AuthorizationRequestRedirectFilter.class)
+            .oauth2Login(oauth -> oauth
+                .authorizationEndpoint(endpoint ->
+                    endpoint.baseUri("/api/auth/oauth2/authorization"))
+                .redirectionEndpoint(endpoint ->
+                    endpoint.baseUri("/api/auth/login/oauth2/code/*"))
+                .userInfoEndpoint(endpoint ->
+                    endpoint.userService(gitHubOAuth2UserService))
+                .successHandler(successHandler)
+                .failureHandler(failureHandler)
+            )
 
             // ── Security response headers ─────────────────────────────────
             .headers(headers -> headers

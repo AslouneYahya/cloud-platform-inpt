@@ -16,7 +16,8 @@
 | **Sprint 3** | Télémétrie Matérielle Réelle, Streaming Logs AWS-style & Console Web SSH | **Terminé (Checked)** | Semaine 3 |
 | **Sprint 4** | Cluster Multi-Nœuds (Master/Worker) & Virtualisation Matérielle Stricte KVM | **Terminé (Checked)** | Semaine 4 |
 | **Sprint 5** | Cluster 100% Décentralisé P2P (`cluster-node`), Synchro Gossip & Haute Disponibilité | **Terminé (Checked)** | Semaine 5 |
-| **Sprint 6** | Authentification OAuth2 (Google / GitHub), Session Unifiée & Durcissement Control Plane | **Planifié (À venir)** | Semaine 6 |
+| **Sprint 6** | Authentification Sociale OAuth2/OIDC (Google / GitHub) & Fédération de Session | **Terminé (Checked)** | Semaine 6 |
+| **Sprint 7** | Outillage P2P Complémentaire & Couplage Control Plane | **Planifié (Optionnel)** | Semaine 7 |
 
 ---
 
@@ -117,19 +118,25 @@
 
 ---
 
-## 🚀 Sprint 6 — Authentification OAuth2 (Google / GitHub), Session Unifiée & Durcissement Control Plane
-**Objectif :** Moderniser l'accès utilisateur avec la connexion sociale OAuth2/OIDC (Google et GitHub), unifier la gestion des sessions hybrides (Argon2id + OAuth2) sous Redis 7 et finaliser les outils d'administration entre le Control Plane Spring Boot/React et le cluster P2P.
+## 🏁 Sprint 6 — Authentification OAuth2 / OIDC (Google & GitHub) & Fédération de Session
+**Objectif :** Moderniser l'accès utilisateur avec la connexion sociale OAuth2/OIDC (Google et GitHub), unifier la gestion des sessions hybrides (Argon2id + OAuth2) sous Redis 7 et préserver à 100 % l'authentification locale existante.
 
-* [ ] **US6.1 : Authentification Sociale OAuth2 / OIDC avec Google Sign-In**
+* [x] **US6.1 : Authentification Sociale OAuth2 / OIDC avec Google Sign-In**
   * Intégration de `spring-boot-starter-oauth2-client` dans Spring Security 6 pour la connexion via un compte Google (`@inpt.ma` ou personnel).
-  * Validation cryptographique des ID Tokens, mapping automatique du profil utilisateur et persistance en base de données PostgreSQL 16 (UUIDv7).
-* [ ] **US6.2 : Authentification Sociale OAuth2 avec GitHub Sign-In**
-  * Intégration du fournisseur d'identité GitHub OAuth2 pour les profils développeurs et élèves-ingénieurs.
-  * Récupération sécurisée des emails vérifiés, gestion des autorisations et conformité stricte aux exigences OWASP ASVS.
-* [ ] **US6.3 : Fédération d'Identité Unifiée & Hybridation de Session (Argon2id + OAuth2)**
-  * Expérience de connexion unifiée sur le portail Web React (`LoginPage.jsx`) : choix entre l'authentification locale classique (Argon2id + Bucket4j) et la connexion sociale (Google / GitHub en un clic).
-  * Synchronisation transparente avec le gestionnaire de sessions distribuées Redis 7 (`spring-session-data-redis`), avec cookies sécurisés et révocation centralisée anti-rejeu.
-* [ ] **US6.4 : Finalisation Outillage P2P & Couplage Control Plane**
+  * Validation des tokens OIDC (`email_verified`), mapping automatique par sujet fournisseur (`OAuthIdentity`) et persistance en base de données PostgreSQL 16 (UUIDv7).
+* [x] **US6.2 : Authentification Sociale OAuth2 avec GitHub Sign-In**
+  * Intégration du fournisseur d'identité GitHub OAuth2 (`GitHubOAuth2UserService`) pour les profils développeurs et élèves-ingénieurs.
+  * Récupération sécurisée de l'email principal vérifié (`/user/emails`), gestion des erreurs API sans fuite HTTP 500 et conformité stricte aux exigences OWASP ASVS.
+* [x] **US6.3 : Fédération d'Identité Unifiée, Liaison Explicite & Hybridation de Session (Argon2id + OAuth2)**
+  * Expérience de connexion unifiée sur le portail Web React (`LoginPage.jsx` & `DashboardPage.jsx`) : authentification locale classique (Argon2id + Bucket4j), connexion sociale en un clic et liaison explicite anti-prise de contrôle de compte (`OAuthLinkController` + `GET /api/auth/oauth/status`).
+  * Synchronisation transparente avec le gestionnaire de sessions distribuées Redis 7 (`USER_ID` + `spring-session-data-redis`), cookie `SameSite=Lax`, protection anti-unconfigured (`OAuth2ProviderAvailabilityFilter`) et révocation centralisée.
+* [x] **US6.4 : Validation Automatisée & Tests End-to-End en Conditions Réelles**
+  * **27/27 tests Maven** (`AuthControllerRegressionTest`, `OAuthFlowWebMvcTest`, `UnconfiguredOAuthWebMvcTest`, `OAuthAccountServiceTest`, `GitHubOAuth2UserServiceTest`, `OAuth2AuthenticationSuccessHandlerTest`, `OAuth2AuthenticationFailureHandlerTest`, `OAuth2ClientConfigurationTest`), build production Vite (`vite build`) et validation live sur Docker (`https://localhost`) avec Google et GitHub.
+
+---
+
+## 📋 Sprint 7 — Outillage P2P Complémentaire & Couplage Control Plane (Optionnel)
+* [ ] **US7.1 : Finalisation Outillage P2P & Couplage Control Plane**
   * Implémentation de l'endpoint `POST /api/nodes/{node_id}/delete` (avec tombstones Gossip) dans `cluster-node/app/main.py` pour la suppression manuelle immédiate d'un nœud hors-ligne depuis le bouton `🗑️` du dashboard.
   * Remontée de l'adresse IP physique LAN réelle (`eth0`/`wlan0`) dans les heartbeats `cluster-node` au lieu de `127.0.0.1` à travers Cloudflare Tunnel.
   * Vérification et intégration de bout en bout des appels Control Plane Spring Boot (`VmService`) avec le cluster P2P décentralisé.

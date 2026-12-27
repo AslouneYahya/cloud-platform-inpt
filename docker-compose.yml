@@ -32,6 +32,12 @@ services:
       MASTER_NODE_URL: https://master.aslouneyahya.com
       MASTER_NODE_ENABLED: "true"
       MASTER_NODE_API_KEY: inpt-cluster-secret-2026
+      # OAuth credentials are supplied by the deployer (for example via an
+      # untracked .env file); they are never committed in this compose file.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
     depends_on:
       - db
       - redis

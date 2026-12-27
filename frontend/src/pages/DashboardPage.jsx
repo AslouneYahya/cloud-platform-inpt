@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { getMe, logout } from '../api/auth.js';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { beginOAuthLink, getMe, getOAuthStatus, logout } from '../api/auth.js';
 import VmManager from '../components/VmManager.jsx';
 
 /* ─── Design tokens ─────────────────────────────────────────────────────── */
@@ -90,15 +90,36 @@ const styles = {
     margin: '0 0 0.25rem 0',
   },
   welcomeSub: {
-    color: '#718096',
+    color: '#4a5568',
     fontSize: '0.9rem',
     margin: 0,
+  },
+  bannerSuccess: {
+    background: '#e6f4ea',
+    border: '1px solid #1e7e34',
+    color: '#1e7e34',
+    borderRadius: '8px',
+    padding: '0.75rem 1rem',
+    fontSize: '0.9rem',
+    marginBottom: '1.25rem',
+    fontWeight: '500',
+  },
+  bannerError: {
+    background: '#fdecea',
+    border: '1px solid #c0392b',
+    color: '#9b2c2c',
+    borderRadius: '8px',
+    padding: '0.75rem 1rem',
+    fontSize: '0.9rem',
+    marginBottom: '1.25rem',
+    fontWeight: '500',
   },
   infoCard: {
     background: BG_CARD,
     borderRadius: '12px',
     boxShadow: '0 2px 16px rgba(0,0,0,0.08)',
     padding: '1.5rem 2.25rem',
+    marginBottom: '1.5rem',
   },
   infoCardTitle: {
     color: INPT_BLUE,
@@ -115,9 +136,10 @@ const styles = {
     justifyContent: 'space-between',
     padding: '0.55rem 0',
     borderBottom: '1px solid #f0f4f8',
+    gap: '1rem',
   },
   infoLabel: {
-    color: '#718096',
+    color: '#4a5568',
     fontSize: '0.875rem',
     fontWeight: '500',
   },
@@ -128,6 +150,22 @@ const styles = {
     textAlign: 'right',
     maxWidth: '60%',
     wordBreak: 'break-all',
+  },
+  linkBtn: {
+    background: INPT_BLUE,
+    color: '#fff',
+    border: 'none',
+    borderRadius: '6px',
+    padding: '0.4rem 0.9rem',
+    minHeight: '36px',
+    fontSize: '0.84rem',
+    fontWeight: '600',
+    cursor: 'pointer',
+    transition: 'background 0.15s',
+  },
+  linkBtnDisabled: {
+    background: '#90a4c0',
+    cursor: 'not-allowed',
   },
   statusBadge: {
     display: 'inline-flex',
@@ -144,7 +182,6 @@ const styles = {
     borderRadius: '50%',
     flexShrink: 0,
   },
-  // Loader / Skeleton
   loadingWrapper: {
     display: 'flex',
     flexDirection: 'column',
@@ -162,16 +199,19 @@ const styles = {
     animation: 'spin 0.75s linear infinite',
   },
   spinnerLabel: {
-    color: '#718096',
+    color: '#4a5568',
     fontSize: '0.9rem',
   },
 };
 
-/* ─── Inject spinner keyframe once ──────────────────────────────────────── */
+/* ─── Inject spinner & focus styles once ─────────────────────────────────── */
 if (typeof document !== 'undefined' && !document.getElementById('dash-spin-style')) {
   const styleEl = document.createElement('style');
   styleEl.id = 'dash-spin-style';
-  styleEl.textContent = `@keyframes spin { to { transform: rotate(360deg); } }`;
+  styleEl.textContent = `
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .inpt-dash-focus:focus-visible { outline: 3px solid ${INPT_BLUE_LT}; outline-offset: 2px; }
+  `;
   document.head.appendChild(styleEl);
 }
 
@@ -187,14 +227,46 @@ function StatusBadge({ status }) {
   );
 }
 
+const OAUTH_PROVIDERS = [
+  { id: 'google', label: 'Google' },
+  { id: 'github', label: 'GitHub' },
+];
+
 /* ─── Component ──────────────────────────────────────────────────────────── */
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [user,         setUser]         = useState(null);
-  const [pageLoading,  setPageLoading]  = useState(true);
+  const [user,          setUser]          = useState(null);
+  const [oauthStatus,   setOauthStatus]   = useState(null);
+  const [oauthBanner,   setOauthBanner]   = useState(null);
+  const [linkingId,     setLinkingId]     = useState('');
+  const [pageLoading,   setPageLoading]   = useState(true);
   const [logoutLoading, setLogoutLoading] = useState(false);
-  const [btnHovered,   setBtnHovered]   = useState(false);
+  const [btnHovered,    setBtnHovered]    = useState(false);
+
+  useEffect(() => {
+    const oauthResult = searchParams.get('oauth');
+    if (!oauthResult) return;
+
+    if (oauthResult === 'success') {
+      setOauthBanner({
+        type: 'success',
+        text: 'Signed in successfully with your external provider.',
+      });
+    } else if (oauthResult === 'linked') {
+      setOauthBanner({
+        type: 'success',
+        text: 'External sign-in provider linked to your INPT Cloud account.',
+      });
+    } else if (oauthResult === 'link-failed') {
+      setOauthBanner({
+        type: 'error',
+        text: 'Could not link that external provider. Verify that the account email is confirmed and not already linked elsewhere.',
+      });
+    }
+    navigate('/dashboard', { replace: true });
+  }, [searchParams, navigate]);
 
   /* On mount: verify session by fetching the current user profile */
   useEffect(() => {
@@ -206,15 +278,17 @@ export default function DashboardPage() {
           const payload = res.data?.data || res.data;
           setUser(payload);
         }
+        try {
+          const statusRes = await getOAuthStatus();
+          if (!cancelled && statusRes.data?.data) {
+            setOauthStatus(statusRes.data.data);
+          }
+        } catch {
+          // Non-fatal: dashboard continues even if provider metadata is absent
+        }
       } catch (err) {
         if (cancelled) return;
-        // 401 Unauthorized → session missing or expired; redirect to login
-        if (err?.response?.status === 401) {
-          navigate('/login', { replace: true });
-        } else {
-          // For other errors, still redirect to login as a safe fallback
-          navigate('/login', { replace: true });
-        }
+        navigate('/login', { replace: true });
       } finally {
         if (!cancelled) setPageLoading(false);
       }
@@ -227,10 +301,31 @@ export default function DashboardPage() {
     try {
       await logout();
     } catch {
-      // Even if the server-side logout fails, we clear local state
-      // and redirect to prevent access to protected content.
+      // Clear local state and redirect even if server logout fails
     } finally {
       navigate('/login', { replace: true });
+    }
+  }
+
+  async function handleLinkProvider(providerId, label) {
+    setOauthBanner(null);
+    setLinkingId(providerId);
+    try {
+      const res = await beginOAuthLink(providerId);
+      const authorizationUrl = res.data?.data?.authorizationUrl;
+      if (authorizationUrl) {
+        window.location.assign(authorizationUrl);
+        return;
+      }
+      setOauthBanner({
+        type: 'error',
+        text: `Unable to start ${label} account linking.`,
+      });
+    } catch (err) {
+      const msg = err?.response?.data?.message || `Unable to link ${label} right now.`;
+      setOauthBanner({ type: 'error', text: msg });
+    } finally {
+      setLinkingId('');
     }
   }
 
@@ -256,6 +351,10 @@ export default function DashboardPage() {
         day: 'numeric', month: 'long', year: 'numeric',
       })
     : '—';
+  const linkedProviders = Array.isArray(oauthStatus?.linkedProviders)
+    ? oauthStatus.linkedProviders
+    : [];
+  const configuredProviders = oauthStatus?.providers || {};
 
   return (
     <div style={styles.page}>
@@ -268,6 +367,7 @@ export default function DashboardPage() {
         <div style={styles.navRight}>
           <span style={styles.navEmail}>{email}</span>
           <button
+            className="inpt-dash-focus"
             onClick={handleLogout}
             disabled={logoutLoading}
             onMouseEnter={() => setBtnHovered(true)}
@@ -287,6 +387,15 @@ export default function DashboardPage() {
 
       {/* Main content */}
       <main style={styles.main}>
+        {oauthBanner && (
+          <div
+            style={oauthBanner.type === 'success' ? styles.bannerSuccess : styles.bannerError}
+            role={oauthBanner.type === 'success' ? 'status' : 'alert'}
+          >
+            {oauthBanner.text}
+          </div>
+        )}
+
         {/* Welcome card */}
         <div style={styles.welcomeCard}>
           <h1 style={styles.welcomeHeading}>Welcome, {displayName} 👋</h1>
@@ -329,6 +438,52 @@ export default function DashboardPage() {
               <span style={styles.infoValue}>{createdAt}</span>
             </div>
           )}
+        </div>
+
+        {/* Connected external OAuth 2.0 providers */}
+        <div style={styles.infoCard}>
+          <h2 style={styles.infoCardTitle}>Connected Sign-In Providers</h2>
+
+          {OAUTH_PROVIDERS.map(({ id, label }, idx) => {
+            const isLinked     = linkedProviders.includes(id);
+            const isConfigured = Boolean(configuredProviders[id]);
+            const isLast       = idx === OAUTH_PROVIDERS.length - 1;
+            const isLinking    = linkingId === id;
+
+            return (
+              <div
+                key={id}
+                style={{
+                  ...styles.infoRow,
+                  ...(isLast ? { borderBottom: 'none' } : {}),
+                }}
+              >
+                <span style={styles.infoLabel}>{label}</span>
+                <span>
+                  {isLinked ? (
+                    <StatusBadge status="Linked" />
+                  ) : isConfigured ? (
+                    <button
+                      type="button"
+                      className="inpt-dash-focus"
+                      disabled={Boolean(linkingId)}
+                      onClick={() => handleLinkProvider(id, label)}
+                      style={{
+                        ...styles.linkBtn,
+                        ...(linkingId ? styles.linkBtnDisabled : {}),
+                      }}
+                    >
+                      {isLinking ? 'Redirecting…' : `Link ${label}`}
+                    </button>
+                  ) : (
+                    <span style={{ ...styles.statusBadge, background: '#e9ecef', color: '#495057' }}>
+                      Not configured
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
         </div>
 
         {/* US2: Virtual Machine Lifecycle & Monitoring Module */}

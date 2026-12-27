@@ -1,5 +1,12 @@
 server:
   port: 8080
+  # OAuth callbacks return from a cross-site top-level navigation; Lax permits
+  # the session cookie on that GET while still withholding it on cross-site POSTs.
+  servlet:
+    session:
+      cookie:
+        same-site: lax
+  forward-headers-strategy: framework
 
 spring:
 
@@ -32,6 +39,17 @@ spring:
     timeout: 30m
     redis:
       namespace: auth:session
+
+# Provider credentials are deployment secrets and must be supplied through
+# environment variables; blank values leave password authentication available.
+oauth:
+  providers:
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+    github:
+      client-id: ${GITHUB_CLIENT_ID:}
+      client-secret: ${GITHUB_CLIENT_SECRET:}
 
 # ── Logging ────────────────────────────────────────────────────────────────
 logging:

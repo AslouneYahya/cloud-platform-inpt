@@ -115,6 +115,17 @@ Migration vers un démon universel identique (`cluster-node`) sur chaque Raspber
 
 ---
 
+### 14. Authentification Sociale OAuth2 / OIDC (Google & GitHub) & Liaison Explicite (Sprint 6)
+Intégration de **Spring Security 6 OAuth2 Client** (`Google OIDC` & `GitHub OAuth2`) dans le Control Plane Spring Boot / React tout en préservant l'authentification locale **Argon2id + Bucket4j**. Politique anti-prise de contrôle de compte (aucune liaison silencieuse par email : liaison explicite après connexion locale via `POST /api/auth/link/{provider}`) et pont de session Redis 7 (`USER_ID`).
+
+| Page de Connexion Unifiée (Argon2id + Google + GitHub) | Dashboard Authentifié & Fournisseurs Liés |
+| :---: | :---: |
+| ![Login Unifié OAuth2](<screenshots/sprint6/updated dashboard.png>) | ![Dashboard Authentifié Google](<screenshots/sprint6/auth successfully by google.png>) |
+
+👉 **[Consulter le rapport complet du Sprint 6 (Architecture OAuth2, 5 captures décortiquées, Problèmes & Tests)](SPRINT6_README.md)** *(également disponible dans [screenshots/sprint6/README.md](screenshots/sprint6/README.md))*
+
+---
+
 ## 🛠️ Stack Technique & Justification des Choix
 
 * **Reverse Proxy & TLS — Nginx (Alpine) :** Choisi pour son empreinte mémoire minime (<15 Mo), son débit élevé et sa fiabilité pour gérer la terminaison TLS 1.3, le forçage HTTPS, le HSTS et les en-têtes CSP stricts.
@@ -156,6 +167,9 @@ Accéder à l'application : **`https://localhost`**
 | `POST` | `/api/auth/login` | Authentification & création de session | Public |
 | `POST` | `/api/auth/logout` | Révocation immédiate de la session | Session |
 | `GET` | `/api/auth/me` | Informations du profil connecté | Session |
+| `GET` | `/api/auth/oauth/status` | Disponibilité Google/GitHub & fournisseurs liés | Public / Session |
+| `GET` | `/api/auth/oauth2/authorization/{provider}` | Démarrage du flux OAuth2 (`google` / `github`) | Public |
+| `POST` | `/api/auth/link/{provider}` | Initiation de liaison explicite d'un fournisseur | Session |
 | `GET` | `/api/vms` | Liste des VMs de l'utilisateur | Session |
 | `POST` | `/api/vms` | Déploiement d'une nouvelle VM | Session |
 | `GET` | `/api/vms/{id}` | Détails d'une machine spécifique | Session |
