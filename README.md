@@ -1,6 +1,8 @@
 # INPT Cloud Platform — IaaS & Auth Service
 
-> Plateforme Cloud d'Infrastructure (IaaS) avec système d'authentification sécurisé et module de provisionnement de Machines Virtuelles sur cluster Raspberry Pi (Master / Slaves).
+> Plateforme Cloud d'Infrastructure (IaaS) avec **authentification hybride sécurisée (Argon2id + OAuth2/OIDC Google & GitHub)** et **orchestration décentralisée Peer-to-Peer (`cluster-node`)** de Machines Virtuelles KVM sur cluster physique Raspberry Pi 4 ARM64.
+
+📚 **Documentation & Rapports :** [Product Backlog](BACKLOG.md) • [Sprint 4 (Cluster KVM Multi-Nœuds)](SPRINT4_README.md) • [Sprint 5 (Cluster 100 % P2P & Failover)](SPRINT5_README.md) • [Sprint 6 (OAuth2 Google & GitHub)](SPRINT6_README.md)
 
 ---
 
@@ -129,7 +131,7 @@ Intégration de **Spring Security 6 OAuth2 Client** (`Google OIDC` & `GitHub OAu
 ## 🛠️ Stack Technique & Justification des Choix
 
 * **Reverse Proxy & TLS — Nginx (Alpine) :** Choisi pour son empreinte mémoire minime (<15 Mo), son débit élevé et sa fiabilité pour gérer la terminaison TLS 1.3, le forçage HTTPS, le HSTS et les en-têtes CSP stricts.
-* **Backend — Spring Boot 3.3 (Java 21) & Spring Security 6 :** Retenu pour sa robustesse d'entreprise, sa gestion avancée du multithreading (Virtual Threads Java 21) et son écosystème mature garantissant une séparation stricte des couches (Controller, Service, Repository).
+* **Backend — Spring Boot 3.3 (Java 21) & Spring Security 6 (OAuth2 Client) :** Retenu pour sa robustesse d'entreprise, le support des Virtual Threads Java 21, l'isolation stricte des couches (Controller, Service, Repository) et l'intégration native d'OAuth2 / OIDC (**Google** & **GitHub**).
 * **Nœuds Edge P2P (`cluster-node`) & Hyperviseur KVM — Raspberry Pi 4 (ARM64), FastAPI & QEMU/KVM :** Chaque Raspberry Pi 4 exécute un démon pair homogène (`cluster-node`) avec accélération matérielle `/dev/kvm` (`-enable-kvm -cpu host`), disques différentiels QCOW2 Copy-on-Write (`< 0.2s`), synchronisation Gossip entre répliques et interaction asynchrone native avec les scripts Bash/systemd Linux.
 * **Connectivité Zero Trust — Cloudflare Tunnel (`cloudflared`) :** Élimine l'ouverture de ports entrants sur la box / pare-feu (aucun risque de scan de ports) et contourne l'isolation Wi-Fi universitaire grâce à un tunnel chiffré sortant sécurisé vers le domaine public.
 * **Frontend — React 18 & Vite :** Vite procure un rechargement à chaud (HMR) instantané et des builds légers ; React 18 permet une interface réactive avec gestion fine des états en temps réel (streaming de logs, télémétrie matérielle, terminal Web SSH).
@@ -142,20 +144,36 @@ Intégration de **Spring Security 6 OAuth2 Client** (`Google OIDC` & `GitHub OAu
 
 ## 🚀 Démarrage Rapide
 
-### 1. Lancer l'infrastructure complète
+### 1. Configurer les variables d'environnement (optionnel pour OAuth2)
 ```bash
-docker compose up -d
+cp .env.example .env
+# Renseigner GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET et GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET
+# (Sans ces variables, la connexion locale par email/mot de passe reste 100 % fonctionnelle)
+```
+
+### 2. Lancer l'infrastructure complète
+```bash
+docker compose up -d --build
 ```
 Accéder à l'application : **`https://localhost`**
 
-### 2. Identifiants de Démonstration (pré-remplis)
+### 3. Identifiants de Démonstration (pré-remplis)
 
 | Utilisateur | Email | Mot de passe | Statut |
 | :--- | :--- | :--- | :--- |
-| **Administrateur** | `admin@inpt.ma` | `Admin1234!` | `ACTIVE` |
-| **Étudiant (Demo)** | `demo@inpt.ma` | `Admin1234!` | `ACTIVE` |
+| **Administrateur** | `admin@inpt.ac.ma` | `Admin1234!` | `ACTIVE` |
+| **Étudiant (Demo)** | `demo@inpt.ac.ma` | `Admin1234!` | `ACTIVE` |
 
 *(Pour réinitialiser les comptes de test : `docker compose run --rm -e SPRING_PROFILES_ACTIVE=seed backend`)*
+
+### 4. Exécuter les suites de tests automatisés
+```bash
+# Tests Backend Spring Boot & OAuth2 (27 tests dans Docker)
+docker run --rm -v "${PWD}/backend:/app" -w /app maven:3.9-eclipse-temurin-21 mvn test
+
+# Tests Cluster P2P & Haute Disponibilité Python (19 tests)
+python -m unittest discover -s tests -p "test_*.py" -v
+```
 
 ---
 
@@ -182,6 +200,7 @@ Accéder à l'application : **`https://localhost`**
 ## 🛡️ Sécurité & Résilience (OWASP & NIST)
 
 * **Argon2id & Temps constant :** Protection contre les attaques temporelles et le cassage de mots de passe.
+* **OAuth2/OIDC Anti-Account Takeover :** Vérification stricte de l'email (`email_verified` / `/user/emails` `primary+verified`), aucune liaison silencieuse par simple correspondance d'email (liaison explicite après connexion locale via `POST /api/auth/link/{provider}`), cookies `SameSite=Lax` et séparation des secrets hors dépôt.
 * **UUIDv7 :** Identifiants temporels non séquentiels empêchant le scraping d'URL.
 * **Rate Limiting (Bucket4j) :** Protection contre les attaques par force brute (5 tentatives / min / IP).
 * **Isolation Multi-tenant :** Chaque utilisateur ne peut accéder qu'aux VMs dont il est propriétaire.
