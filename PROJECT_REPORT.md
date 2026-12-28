@@ -4,257 +4,399 @@
 > **Étudiant :** Yahya ASLOUNE  
 > **Encadrantes :** Pr. Safae DAHMANI & Pr. Kaouthar BOUSSELAM  
 > **Dépôt GitHub :** [AslouneYahya/cloud-platform-inpt](https://github.com/AslouneYahya/cloud-platform-inpt)  
-> **Période du projet :** 14 octobre 2026 (`1ccab6e`) → 27 décembre 2026 (`0732a78`) — **67+ commits**, **6 Sprints livrés**
+> **Période du projet :** 14 octobre 2026 (`1ccab6e`) → 27 décembre 2026 (`66458e8`) — **68+ commits**, **6 Sprints livrés**
 
 ---
 
 ## Table des Matières
-1. [Résumé Exécutif](#1-résumé-exécutif)
-2. [Contexte, Problématique & Contraintes Réelles](#2-contexte-problématique--contraintes-réelles)
+1. [Fiche Signalétique & Résumé Exécutif](#1-fiche-signalétique--résumé-exécutif)
+2. [Contexte, Problématique & Contraintes de Terrain](#2-contexte-problématique--contraintes-de-terrain)
 3. [Architecture Technique Globale](#3-architecture-technique-globale)
-4. [Déroulement Détaillé Sprint par Sprint (Sprints 1 à 6)](#4-déroulement-détaillé-sprint-par-sprint-sprints-1-à-6)
-5. [Modèle de Données & Catalogue Complet des APIs](#5-modèle-de-données--catalogue-complet-des-apis)
-6. [Cartographie Complète du Code Source](#6-cartographie-complète-du-code-source)
-7. [Journal des Problèmes Rencontrés & Solutions d'Ingénierie](#7-journal-des-problèmes-rencontrés--solutions-dingénierie)
-8. [Matrice de Validation, Tests Automatisés & Preuves Visuelles](#8-matrice-de-validation-tests-automatisés--preuves-visuelles)
-9. [Perspectives d'Évolution (Sprint 7)](#9-perspectives-dévolution-sprint-7)
+4. [Étude Détaillée Sprint par Sprint (Sprints 1 à 6)](#4-étude-détaillée-sprint-par-sprint-sprints-1-à-6)
+5. [Modèle de Données & Persistance Hybride](#5-modèle-de-données--persistance-hybride)
+6. [Catalogue Exhaustif des APIs & Protocoles](#6-catalogue-exhaustif-des-apis--protocoles)
+7. [Cartographie Complète du Code Source](#7-cartographie-complète-du-code-source)
+8. [Journal des Problèmes Rencontrés & Résolutions d'Ingénierie](#8-journal-des-problèmes-rencontrés--résolutions-dingénierie)
+9. [Matrice de Validation, Tests Automatisés & Preuves Visuelles](#9-matrice-de-validation-tests-automatisés--preuves-visuelles)
+10. [Limites Connues & Perspectives d'Évolution (Sprint 7)](#10-limites-connues--perspectives-dévolution-sprint-7)
 
 ---
 
-## 1. Résumé Exécutif
+## 1. Fiche Signalétique & Résumé Exécutif
 
-**INPT Cloud Platform** est une plateforme **IaaS (Infrastructure-as-a-Service)** complète conçue de bout en bout, associant un **Control Plane Web sécurisé** (conteneurisé via Docker Compose) et un **Cluster d'Hyperviseurs Bare-Metal** exécuté sur **3 Raspberry Pi 4 ARM64 physiques**.
+**INPT Cloud Platform** est une plateforme **IaaS (Infrastructure-as-a-Service)** complète conçue, développée et validée sur matériel réel (**3 Raspberry Pi 4 ARM64**). Elle associe un **Control Plane Web sécurisé** (conteneurisé via Docker Compose) et un **Cluster d'Hyperviseurs Bare-Metal** décentralisé exécutant de véritables machines virtuelles accélérées par matériel (**QEMU/KVM**).
 
-Au fil de **6 Sprints** itératifs, la plateforme a évolué d'un service d'authentification sécurisé vers une infrastructure cloud décentralisée et résiliente :
-* **Sécurité & Identité Hybride :** conformité aux recommandations **NIST SP 800-63B** et **OWASP ASVS** (hachage **Argon2id**, limitation de débit **Bucket4j**, résistance aux attaques temporelles, sessions distribuées **Redis 7**, identifiants **UUIDv7**), enrichie en Sprint 6 par la connexion fédérée **OAuth 2.0 / OIDC (Google & GitHub)** avec politique stricte anti-prise de contrôle de compte (*Account Takeover*).
-* **Virtualisation Matérielle Native ARM64 :** provisionnement réel de machines virtuelles via **QEMU/KVM (`/dev/kvm`, `-enable-kvm -cpu host`)**, disques différentiels **QCOW2 Copy-on-Write (`< 0.2s`)** et injection **Cloud-Init (`cloud-localds`)**.
-* **Cluster 100 % Décentralisé Pair-à-Pair (`cluster-node`) :** suppression de tout point unique de défaillance (*SPOF*) grâce à un démon **`PEER`** homogène sur chaque Raspberry Pi, des répliques **Cloudflare Tunnel**, un protocole de synchronisation **Gossip** (`merge_peers`), un **Garbage Collector TTL 180s** (`purge_stale_peers`) et une file de tâches élastique avec **Watchdog**.
+| Dimension | Détail |
+| :--- | :--- |
+| **Control Plane** | Nginx (Alpine TLS 1.2/1.3) + Spring Boot 3.3.2 (Java 21) + Spring Security 6 + React 18 (Vite) + PostgreSQL 16 + Redis 7 |
+| **Edge / Hyperviseur** | Python 3 + FastAPI + Uvicorn + Bash + Systemd + QEMU/KVM (`qemu-system-aarch64 -enable-kvm`) + QCOW2 + Cloud-Init |
+| **Connectivité Zero Trust** | Cloudflare Tunnel (`cloudflared` ARM64 multi-répliques) sur `https://master.aslouneyahya.com` |
+| **Authentification** | Hybride : Locale (**Argon2id + Bucket4j + Anti-énumération**) + Fédérée (**OAuth 2.0 / OIDC Google & GitHub**) + Sessions Redis 7 |
+| **Tests Automatisés** | **46 / 46 tests validés** (**27** tests JUnit 5 / Spring MockMvc dans Docker + **19** tests unitaires Python cluster/HA) |
 
 ---
 
-## 2. Contexte, Problématique & Contraintes Réelles
+## 2. Contexte, Problématique & Contraintes de Terrain
 
-Le projet devait répondre simultanément à des exigences **académiques, de sécurité et de terrain** :
+Le projet devait résoudre simultanément cinq contraintes fortes d'ingénierie logicielle, réseau et systèmes :
 
 1. **Isolation Wi-Fi du campus INPT (*AP Client Isolation*) :**  
-   Sur le réseau Wi-Fi universitaire, les communications directes IP-à-IP entre appareils du même sous-réseau (`192.168.x.y → 192.168.x.z`) sont bloquées par les bornes d'accès. Toute architecture reposant sur des appels LAN directs entre Master et Workers échoue sur le campus.
-2. **Absence d'IP publique & interdiction d'ouvrir des ports entrants :**  
-   Les Raspberry Pi fonctionnent derrière des NAT/pare-feux sans redirection de ports. L'exposition sécurisée vers l'extérieur devait s'appuyer exclusivement sur des **tunnels sortants chiffrés**.
-3. **Ressources matérielles contraintes (Raspberry Pi 4 — 4 Go RAM, carte SD, ARM64) :**  
-   L'émulation logicielle pure étant trop lente et la capacité disque limitée, il fallait exploiter l'accélération matérielle **KVM ARM64**, les disques différentiels **QCOW2**, des vérifications mémoire pré-vol (`free -m`) anti-OOM et un démon Edge très léger (~30 Mo RAM).
-4. **Élimination du SPOF (*Single Point of Failure*) :**  
-   Dans une architecture classique *Master/Worker*, la coupure du Master rend l'API et le cluster inopérants. L'architecture finale devait rester **100 % accessible sur son domaine public** même en cas de panne physique d'un nœud.
-5. **Compatibilité stricte de l'authentification :**  
-   L'ajout de Google et GitHub OAuth2 en Sprint 6 devait préserver intégralement les contrats REST existants (`/api/auth/register`, `/login`, `/logout`, `/me`) et ne jamais fusionner silencieusement un compte externe avec un compte local sur simple correspondance d'email.
+   Sur le réseau Wi-Fi universitaire, les bornes d'accès bloquent les communications directes IP-à-IP entre machines du même sous-réseau local (`192.168.x.y → 192.168.x.z`). Toute communication directe entre nœuds sur le LAN échoue sur le campus.
+2. **Zéro port entrant & traversée NAT :**  
+   Les Raspberry Pi opèrent derrière des routeurs/pare-feux sans IP publique fixe ni redirection de ports. Toute exposition vers le Control Plane ou le jury devait passer par des **tunnels chiffrés sortants**.
+3. **Matériel contraint (Raspberry Pi 4 — 4 Go RAM, ARM64, carte SD) :**  
+   L'émulation logicielle pure est trop lente et le stockage sur carte SD limité. Il fallait exploiter l'accélération matérielle `/dev/kvm`, des disques différentiels **QCOW2 Copy-on-Write (`< 0.2s`)**, des vérifications RAM pré-vol (`free -m`) anti-OOM et un démon Python léger (~30 Mo RAM).
+4. **Suppression du Point Unique de Défaillance (*SPOF*) :**  
+   Dans un schéma *Master/Worker*, la perte du Master coupe l'orchestration et l'URL publique. Le cluster devait évoluer vers une topologie homogène **Pair-à-Pair (`cluster-node`)** résistant à l'extinction d'un Pi sans coupure de service.
+5. **Sécurité d'authentification conforme NIST SP 800-63B & OWASP ASVS :**  
+   Lors de l'ajout d'OAuth2 (Google & GitHub) en Sprint 6, il était impératif de préserver les contrats existants (`/api/auth/register`, `/login`, `/logout`, `/me`) et d'interdire toute liaison silencieuse par simple correspondance d'email (protection contre la prise de contrôle de compte / *Account Takeover*).
 
 ---
 
 ## 3. Architecture Technique Globale
 
-### 3.1. Vue d'Ensemble (Control Plane + Edge Cluster P2P)
+### 3.1. Topologie Générale (Control Plane Docker + Edge Cluster P2P)
 
 ```mermaid
 flowchart LR
-    U["Utilisateur / Jury (Navigateur)"] -->|"HTTPS :443 (TLS 1.2/1.3, HSTS, CSP)"| N["Nginx Reverse Proxy (Alpine)"]
-    N -->|"/"| F["Frontend React 18 + Vite"]
-    N -->|"/api/**"| B["Backend Spring Boot 3.3.2 (Java 21)"]
-    B <-->|"JPA / Hibernate (UUIDv7)"| PG[("PostgreSQL 16")]
-    B <-->|"Spring Session (USER_ID)"| RD[("Redis 7")]
-    B <-->|"OAuth2 Authorization Code + OIDC"| IDP["Google Identity & GitHub OAuth"]
+    U["Navigateur / Jury"] -->|"HTTPS :443 (TLS 1.2/1.3, HSTS, CSP)"| N["Nginx Reverse Proxy (Alpine)"]
+    N -->|"/"| F["Frontend React 18 + Vite (:5173)"]
+    N -->|"/api/**"| B["Backend Spring Boot 3.3.2 (:8080)"]
+    B <-->|"JPA / UUIDv7"| PG[("PostgreSQL 16 (:5432)")]
+    B <-->|"Spring Session (USER_ID)"| RD[("Redis 7 (:6379)")]
+    B <-->|"OAuth2 / OIDC"| IDP["Google Identity & GitHub OAuth"]
 
     B -->|"HTTPS + X-Cluster-Token"| CF["Cloudflare Zero Trust Edge (master.aslouneyahya.com)"]
-    U -->|"Dashboard P2P Public"| CF
+    U -->|"Dashboard Cluster P2P"| CF
 
     CF <-->|"cloudflared Replica + Gossip"| P1["node-pi-01 (PEER :5000 + KVM)"]
     CF <-->|"cloudflared Replica + Gossip"| P2["node-pi-02 (PEER :5000 + KVM)"]
     CF <-->|"cloudflared Replica + Gossip"| P3["node-pi-03 (PEER :5000 + KVM)"]
 ```
 
-### 3.2. Découpage en Deux Plans Complémentaires
+### 3.2. Découpage des Services Docker (`docker-compose.yml`)
 
-| Plan | Environnement | Composants | Responsabilités |
-| :--- | :--- | :--- | :--- |
-| **Control Plane Web** | Docker Compose (`nginx`, `backend`, `frontend`, `db`, `redis`) | Nginx Alpine, Spring Boot 3.3.2, React 18, PostgreSQL 16, Redis 7 | Terminaison TLS, authentification Argon2id & OAuth2/OIDC, rate-limiting, multi-tenancy, quotas VMs, historique `VmLog`, UI d'administration et console Web SSH. |
-| **Edge Hypervisor Plane** | Bare-Metal Raspberry Pi OS 64-bit (`systemd`) | `cluster-node` (FastAPI + Uvicorn), Bash, QEMU/KVM, `cloud-localds`, `cloudflared` | Sondes physiques (`/sys`, `free`, `df`), virtualisation `/dev/kvm`, disques QCOW2 CoW, maillage P2P (Gossip + TTL Reaper 180s), file partagée + Watchdog, dashboard Edge. |
-
----
-
-## 4. Déroulement Détaillé Sprint par Sprint (Sprints 1 à 6)
-
-### Sprint 1 — Socle d'Authentification Sécurisée & Infrastructure Docker
-* **Objectif :** poser une base d'authentification conforme **NIST SP 800-63B** et **OWASP ASVS** dans une pile Docker reproductible.
-* **Implémentation clé :**
-  * **Entité [`User.java`](backend/src/main/java/ma/inpt/cloud/user/User.java) :** clé primaire **UUIDv7** générée en `@PrePersist` via `UuidCreator.getTimeOrderedEpoch()` (évitant l'énumération d'identifiants et optimisant les index B-Tree PostgreSQL), `email` unique insensible à la casse, `passwordHash`, `AccountStatus` (`ACTIVE`, `PENDING_VERIFICATION`, etc.), `failedLoginAttempts`, `lockoutUntil`.
-  * **Hachage Argon2id ([`SecurityConfig.java`](backend/src/main/java/ma/inpt/cloud/config/SecurityConfig.java)) :** `new Argon2PasswordEncoder(16, 32, 1, 65_536, 3)` (sel 16 octets, hash 32 octets, parallélisme 1, mémoire 64 MiB, 3 itérations).
-  * **Résistance aux attaques temporelles ([`AuthService.java`](backend/src/main/java/ma/inpt/cloud/auth/service/AuthService.java)) :** si l'email est inconnu lors du `login()`, un hachage factice (`passwordEncoder.encode("dummy-password-to-prevent-timing-attack")`) est exécuté afin d'égaliser le temps de réponse.
-  * **Anti-Force-Brute ([`RateLimitService.java`](backend/src/main/java/ma/inpt/cloud/auth/service/RateLimitService.java)) :** algorithme *Token Bucket* via **Bucket4j 8.10.1** (5 jetons max, recharge gloutonne de 5 jetons/minute par clé `<ip>:<email>`).
-  * **Sessions distribuées Redis 7 :** `AuthService` lie l'attribut `USER_ID` à la session HTTP persistée dans Redis (`spring.session.store-type: redis`, namespace `auth:session`, expiration `30m`), avec `sessionFixation().migrateSession()`.
-  * **Reverse Proxy [`nginx.conf`](nginx/nginx.conf) :** redirection HTTP `80 → 443`, TLS 1.2/1.3, `Strict-Transport-Security` (`63072000s`, `includeSubDomains; preload`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` et CSP.
-  * **Données de démo ([`SeedRunner.java`](backend/src/main/java/ma/inpt/cloud/util/SeedRunner.java)) :** profil `seed` idempotent créant `admin@inpt.ma` (`Admin1234!`) et `demo@inpt.ma` (`Demo1234!`).
+| Service | Image / Build | Port(s) | Rôle Principal |
+| :--- | :--- | :---: | :--- |
+| **`nginx`** | `nginx:alpine` | `80`, `443` | Redirection HTTP→HTTPS, terminaison TLS 1.2/1.3, headers HSTS/CSP/X-Frame-Options, proxy `/api/` → `backend:8080` et `/` → `frontend:5173` (avec WebSocket HMR) |
+| **`backend`** | `eclipse-temurin:21-jre-alpine` (build `maven:3.9`) | `8080` (interne) | API REST Auth/OAuth2/VMs, sécurité Spring 6, Bucket4j, client HTTP vers Cloudflare/Cluster |
+| **`frontend`** | `node:20-alpine` (Vite) | `5173` (interne) | SPA React 18 (`LoginPage`, `DashboardPage`, `VmManager`, logs live, terminal SSH) |
+| **`db`** | `postgres:16-alpine` | `5432` (interne) | Stockage relationnel ACID (`users`, `oauth_identities`, `virtual_machines`, `vm_logs`) |
+| **`redis`** | `redis:7-alpine` | `6379` (interne) | Persistance des sessions HTTP (`auth:session`, TTL `30m`) et pont OAuth2↔REST |
 
 ---
 
-### Sprint 2 — Orchestration Edge & Nœud Maître Physique (Raspberry Pi 4)
-* **Objectif :** relier le Control Plane Cloud au premier Raspberry Pi 4 physique sans exposer de ports entrants.
-* **Implémentation clé :**
-  * **Cloudflare Tunnel Zero Trust :** démon `cloudflared` ARM64 exposant le listener FastAPI local (`:5000`) sur `https://master.aslouneyahya.com` via connexion sortante chiffrée.
-  * **Cycle de vie VM dans [`VmService.java`](backend/src/main/java/ma/inpt/cloud/vm/service/VmService.java) :**
-    * Quota utilisateur strict (`MAX_VMS_PER_USER = 5` hors VMs `TERMINATED`).
-    * Validation OS (`Ubuntu 22.04 LTS`, `Debian 12 Bookworm`, `Alpine Linux 3.19`) et présence obligatoire d'une clé publique SSH ou d'un mot de passe initial.
-    * Persistance initiale en PostgreSQL (`virtual_machines`, entité [`Vm.java`](backend/src/main/java/ma/inpt/cloud/vm/Vm.java)) puis appel HTTP authentifié (`X-Cluster-Token` / API Key) vers le nœud Raspberry Pi.
-  * **Contrôle pré-vol & Rollback Anti-OOM :** vérification de la RAM disponible réelle (`free -m | awk '/^Mem:/{print $7}'`) avant création ; en cas de dépassement ou d'échec, nettoyage immédiat et passage en statut `FAILED` avec journalisation de l'erreur.
+## 4. Étude Détaillée Sprint par Sprint (Sprints 1 à 6)
+
+### 4.1. Sprint 1 — Socle d'Authentification Sécurisée & Docker
+* **Normes appliquées :** **NIST SP 800-63B** & **OWASP ASVS**.
+* **Hachage cryptographique ([`SecurityConfig.java`](backend/src/main/java/ma/inpt/cloud/config/SecurityConfig.java)) :**
+  * Encodeur `Argon2PasswordEncoder(16, 32, 1, 65_536, 3)` via `bcpkix-jdk18on` (`1.78.1`) : sel `16` octets, empreinte `32` octets, parallélisme `1`, coût mémoire `64 MiB`, `3` itérations.
+* **Anti-énumération & temps constant ([`AuthService.java`](backend/src/main/java/ma/inpt/cloud/auth/service/AuthService.java)) :**
+  * Lors d'un `login()` sur un email inexistant, `passwordEncoder.encode("dummy-password-to-prevent-timing-attack")` est exécuté pour égaliser la latence CPU avec celle d'un vrai contrôle Argon2id.
+  * Côté UI ([`LoginPage.jsx`](frontend/src/pages/LoginPage.jsx)), les messages contenant `email`, `not found`, `user`, `account` ou `exist` sont filtrés au profit d'un message générique.
+* **Rate Limiting ([`RateLimitService.java`](backend/src/main/java/ma/inpt/cloud/auth/service/RateLimitService.java)) :**
+  * Algorithme *Token Bucket* (**Bucket4j 8.10.1**) par clé `<ip>:<email>` : capacité `5` jetons, recharge `5` jetons / `60s` (`refillGreedy`). Dépassement → HTTP `429 Too Many Requests`.
+* **Règles d'inscription (`register`) :**
+  * Normalisation `trim().toLowerCase()`, unicité email (`409 Conflict`), rejet si le mot de passe contient la partie locale avant `@` (`400 Bad Request`).
+* **Sessions Redis 7 & Durcissement HTTP :**
+  * L'attribut `USER_ID` (UUIDv7) est écrit en session ; protection `sessionFixation().migrateSession()`.
+  * En-têtes Nginx ([`nginx.conf`](nginx/nginx.conf)) et Spring : `Strict-Transport-Security` (`63072000s`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+* **Données initiales ([`SeedRunner.java`](backend/src/main/java/ma/inpt/cloud/util/SeedRunner.java)) :** profil `seed` idempotent créant `admin@inpt.ma` (`Admin1234!`) et `demo@inpt.ma` (`Demo1234!`).
 
 ---
 
-### Sprint 3 — Télémétrie Temps Réel, Streaming de Logs AWS-Style & Web SSH
-* **Objectif :** offrir une observabilité complète du matériel et des instances déployées.
-* **Implémentation clé :**
-  * **Sondes matérielles ([`check_health.sh`](cluster-node/scripts/check_health.sh)) :** lecture directe du modèle (`/proc/device-tree/model`), température SoC (`/sys/class/thermal/thermal_zone0/temp`), charge CPU (`/proc/loadavg`), cœurs (`nproc`), RAM (`free -m`) et disque (`df -m /`).
-  * **Journalisation structurée ([`VmLog.java`](backend/src/main/java/ma/inpt/cloud/vm/VmLog.java), [`VmLiveLogsModal.jsx`](frontend/src/components/VmLiveLogsModal.jsx)) :** suivi étape par étape (`VALIDATION`, `RESOURCE_ALLOCATION`, `STORAGE_INIT`, `CLOUD_INIT`, `NETWORK_SETUP`, `BOOT_COMPLETE`) avec sévérité, auto-scroll, filtrage et export `.log`.
-  * **Console Web SSH ([`VmTerminalModal.jsx`](frontend/src/components/VmTerminalModal.jsx), [`exec.sh`](cluster-node/scripts/exec.sh)) :** exécution isolée dans le contexte invité de la VM (SSH vers l'IP de la VM, socket série `console.sock` via `socat`, ou contexte PID QEMU), avec interdiction de fuite shell vers l'hôte.
-  * **Dashboard Matériel Public (`https://master.aslouneyahya.com/dashboard`) :** interface sombre temps réel exposant télémétrie hôte et consommation par VM.
+### 4.2. Sprint 2 — Orchestration Edge & Nœud Maître Physique (Raspberry Pi 4)
+* **Connectivité Zero Trust :** installation de `cloudflared` (ARM64) sur le Raspberry Pi 4 pour exposer `:5000` sur `https://master.aslouneyahya.com` sans ouvrir de ports sur la box/pare-feu.
+* **Machine à états & Cycle de vie VM ([`VmStatus.java`](backend/src/main/java/ma/inpt/cloud/vm/VmStatus.java), [`VmService.java`](backend/src/main/java/ma/inpt/cloud/vm/service/VmService.java)) :**
+  * États : `PENDING` → `PROVISIONING` → `RUNNING` / `STOPPED` / `FAILED` / `TERMINATED`.
+  * Contrôles métier : quota strict `MAX_VMS_PER_USER = 5`, OS autorisés (`Ubuntu 22.04 LTS`, `Debian 12 Bookworm`, `Alpine Linux 3.19`), clé publique SSH ou mot de passe initial obligatoire, ports pare-feu par défaut `22`.
+* **Contrôle pré-vol hardware & Rollback Anti-OOM :**
+  * Avant toute création, vérification de la RAM disponible réelle sur le Pi (`free -m`). En cas de dépassement (ex. demande de 4 Go sur un Pi n'ayant que 3,25 Go disponibles) ou d'échec réseau/script, la VM est marquée `FAILED` avec `errorMessage` explicite et les ressources sont libérées.
 
 ---
 
-### Sprint 4 — Cluster Multi-Nœuds (Master / Worker) & Virtualisation Matérielle KVM
-* **Objectif :** passer d'un nœud unique à un cluster distribué *Master + Worker(s)* avec accélération matérielle KVM.
-* **Innovations majeures ([`SPRINT4_README.md`](SPRINT4_README.md)) :**
-  * **Contournement de l'AP Client Isolation (*Outbound Tunnel Task Queue*) :** les Workers interrogent le Master via Cloudflare (`POST /api/nodes/{node_id}/poll` toutes les `1.5s`), exécutent les ordres localement et acquittent via `POST /api/nodes/tasks/{task_id}/complete`.
-  * **Least-Loaded Scheduler :** sélection automatique du nœud en ligne ayant le plus faible taux d'occupation RAM (avec possibilité de ciblage explicite `target_node_id`).
-  * **Virtualisation KVM ARM64 ([`provision_kvm.sh`](cluster-node/scripts/provision_kvm.sh)) :**
-    * Détection `/dev/kvm` → `-enable-kvm -cpu host` sur `qemu-system-aarch64 -M virt`.
-    * Création de disques différentiels QCOW2 (`qemu-img create -f qcow2 -b "$BASE_IMG" -F qcow2 "$DISK_IMG"`) en `< 0.2s`.
-    * Génération d'un ISO `seed.iso` via `cloud-localds` pour injecter clé SSH, mot de passe et hostname.
-    * Attribution IP isolée `10.244.<subnet>.<vm>` et stockage des métadonnées dans `/var/lib/inpt-cloud/vms/<VM_ID>/vm.conf`.
+### 4.3. Sprint 3 — Télémétrie Temps Réel, Logs AWS-Style & Web SSH
+* **Sondes matérielles natives ([`check_health.sh`](cluster-node/scripts/check_health.sh)) :**
+  * Modèle (`/proc/device-tree/model`), Uptime (`uptime -p`), Cœurs (`nproc`), Load (`1m` via `/proc/loadavg`), Température SoC (`/sys/class/thermal/thermal_zone0/temp ÷ 1000`), RAM totale/utilisée/disponible (`free -m`), Disque (`df -m /`), nombre de dossiers VMs actifs.
+* **Journalisation structurée style AWS CloudWatch ([`VmLog.java`](backend/src/main/java/ma/inpt/cloud/vm/VmLog.java), [`VmLiveLogsModal.jsx`](frontend/src/components/VmLiveLogsModal.jsx)) :**
+  * Jalons horodatés : `VALIDATION`, `RESOURCE_ALLOCATION`, `STORAGE_INIT`, `CLOUD_INIT`, `NETWORK_SETUP`, `DISPATCH_EDGE`, `DHCP_LEASE`, `BOOT_COMPLETE`, avec filtrage par sévérité (`INFO`/`WARN`/`ERROR`), auto-scroll et export `.log`.
+* **Console Web SSH Isolée ([`VmTerminalModal.jsx`](frontend/src/components/VmTerminalModal.jsx), [`exec.sh`](cluster-node/scripts/exec.sh)) :**
+  * Exécution via `POST /api/vms/{id}/exec` acheminée vers le Pi hébergeant l'instance : `exec.sh` tente d'abord `ssh root@<VM_IP>` si le port 22 répond, sinon le socket série QEMU (`console.sock` via `socat`), en vérifiant que la VM est bien en état `RUNNING` (zéro fuite shell vers l'hôte).
 
 ---
 
-### Sprint 5 — Décentralisation 100 % Peer-to-Peer (`cluster-node`) & Haute Disponibilité
-* **Objectif :** éliminer totalement le SPOF du Master Node et unifier la flotte des **3 Raspberry Pi 4**.
-* **Progression en 3 paliers :**
-  1. **US5.1 — Scale-Out Multi-Workers (`d0ff3d1`) :** agrégation dynamique de flotte (12 cœurs ARM Cortex-A72, 11 382 Mo RAM pool), simulateur [`simulate_multi_workers.py`](worker-node/simulate_multi_workers.py).
-  2. **US5.2 — Pool Élastique & Haute Disponibilité (`39771ef`) :** file de tâches partagée (`shared_tasks`), **Watchdog** récupérant les tâches bloquées (`> 18s`) ou assignées à un nœud hors-ligne (`> 25s`), et prototype d'élection Multi-Master ([`docs/MULTI_MASTER_HA.md`](docs/MULTI_MASTER_HA.md), [`master-node/app/ha.py`](master-node/app/ha.py), [`worker-node/ha.py`](worker-node/ha.py)).
+### 4.4. Sprint 4 — Cluster Multi-Nœuds (Master / Worker) & Virtualisation Matérielle KVM
+* **Architecture *Outbound Tunnel Task Queue* ([`SPRINT4_README.md`](SPRINT4_README.md)) :**
+  * Pour contourner l'*AP Client Isolation* du Wi-Fi campus, les Workers ne reçoivent aucune requête entrante du Master : ils effectuent un **long-polling sortant** toutes les `1.5s` sur `POST /api/nodes/{node_id}/poll` via Cloudflare Tunnel, exécutent la tâche KVM localement et acquittent via `POST /api/nodes/tasks/{task_id}/complete`.
+* **Virtualisation Matérielle KVM & QCOW2 ([`provision_kvm.sh`](cluster-node/scripts/provision_kvm.sh), [`power_kvm.sh`](cluster-node/scripts/power_kvm.sh), [`deprovision_kvm.sh`](cluster-node/scripts/deprovision_kvm.sh)) :**
+  * Lancement `qemu-system-aarch64 -M virt -enable-kvm -cpu host -m <RAM>M -smp <CPU> -drive file=disk.qcow2,if=virtio,format=qcow2 -chardev socket,...,path=console.sock -netdev user,id=net0 -device virtio-net-pci,netdev=net0 -daemonize -pidfile qemu.pid`.
+  * Disques différentiels **QCOW2 Copy-on-Write** (`< 0.2s`) adossés à des images de base partagées (`/var/lib/inpt-cloud/images/{ubuntu,debian,alpine}-base.qcow2`).
+  * Injection **Cloud-Init** (`user-data` compilé en `seed.iso` via `cloud-localds`) pour hostname, clé SSH et mot de passe.
+  * Adressage privé `10.244.<hash_noeud>.<vm>` et fichier d'état `/var/lib/inpt-cloud/vms/<VM_ID>/vm.conf`.
+* **Least-Loaded Scheduler :** sélection du nœud `ONLINE` ayant suffisamment de RAM libre et le plus faible `ram_usage_pct`.
+
+---
+
+### 4.5. Sprint 5 — Décentralisation 100 % Peer-to-Peer (`cluster-node`) & Haute Disponibilité
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Admin as Administrateur / Jury
+    participant CF as Cloudflare Zero Trust Edge
+    participant Pi1 as node-pi-01 (PEER + cloudflared)
+    participant Pi2 as node-pi-02 (PEER + cloudflared)
+    participant Pi3 as node-pi-03 (PEER + cloudflared)
+
+    Note over Pi1,Pi3: Synchronisation Gossip (toutes les 5s)
+    Pi2->>CF: POST /api/nodes/heartbeat (metrics + hosted_vms)
+    CF->>Pi1: Relais Round-Robin vers réplique saine
+    Pi1->>Pi1: heartbeat_peer() + sauvegarde table locale
+    Pi1-->>Pi2: 200 OK {peers: table_globale}
+    Pi2->>Pi2: merge_peers() — Convergence anti Split-Brain
+
+    Note over Admin,Pi3: Chaos Testing — Coupure physique de Pi 1
+    Pi1--xPi1: Arrêt inpt-node + cloudflared
+    Admin->>CF: GET https://master.aslouneyahya.com/dashboard
+    CF->>Pi3: Bascule Edge transparente (0 downtime)
+    Pi3->>Pi3: purge_stale_peers(180s) & statut Pi1 OFFLINE (>45s)
+    Pi3-->>Admin: Hôte Actuel : node-pi-03 • HEALTHY (2/3 actifs)
+```
+
+* **Évolution progressive :**
+  1. **US5.1 (`d0ff3d1`) :** scale-out multi-workers (`N > 1`), agrégation flotte (12 cœurs ARM Cortex-A72, 11 382 Mo RAM), simulateur [`simulate_multi_workers.py`](worker-node/simulate_multi_workers.py).
+  2. **US5.2 (`39771ef`) :** file partagée (`shared_tasks`), **Watchdog** récupérant les tâches bloquées (`> 18s`) ou sur nœud mort (`> 25s`), et module d'élection Multi-Master HA ([`docs/MULTI_MASTER_HA.md`](docs/MULTI_MASTER_HA.md), [`master-node/app/ha.py`](master-node/app/ha.py) : sonde `3s`, seuil `3` échecs, backoff prioritaire `max(0.2, (100 - priority) * 0.05)`).
   3. **US5.3 & US5.4 — Démon Universel P2P [`cluster-node/`](cluster-node/app/main.py) :**
-     * Tous les Raspberry Pi exécutent exactement le même code et le même rôle **`PEER`** sur le port `5000`, déployé en 1 commande via [`install_node.sh`](cluster-node/install_node.sh) (qui installe aussi une réplique `cloudflared.service` par nœud).
-     * **Synchronisation Gossip (`8b73d60`) :** chaque heartbeat vers `https://master.aslouneyahya.com/api/nodes/heartbeat` renvoie la table `peers` et déclenche `peer_mesh.merge_peers()` afin de faire converger toutes les répliques Cloudflare.
-     * **Garbage Collector TTL (`b32e9c1`) :** `purge_stale_peers(180.0)` évince les nœuds muets depuis plus de 3 minutes et empêche `merge_peers()` de les ressusciter.
-     * **Observabilité & Chaos Testing ([`SPRINT5_README.md`](SPRINT5_README.md)) :** badge **`📍 HÔTE ACTIF` / `PEER (HÔTE)`** mettant en évidence le Raspberry Pi qui répond à la requête ; arrêt physique de `node-pi-01` validé avec bascule transparente et zéro interruption vers `node-pi-03` (`2/3` nœuds actifs).
+     * Tous les Raspberry Pi exécutent exactement le même code et le même rôle **`PEER`** sur `:5000`, installé en 1 commande via [`install_node.sh`](cluster-node/install_node.sh) (QEMU/KVM + venv FastAPI + `cloudflared.service` + `inpt-node.service`).
+     * **Gossip (`merge_peers` dans [`mesh.py`](cluster-node/app/mesh.py)) :** échange de la table `peers` dans la réponse de chaque heartbeat et fusion par horodatage le plus récent.
+     * **Garbage Collector distribué (`purge_stale_peers(180.0)`) :** purge des nœuds silencieux depuis `> 180s` et rejet dans `merge_peers()` de toute entrée expirée pour empêcher la résurrection de zombies.
+     * **Observabilité d'hôte actif ([`dashboard.py`](cluster-node/app/dashboard.py)) :** badge vert émeraude `📍 HÔTE ACTIF` / `PEER (HÔTE)` indiquant quel Pi physique sert la requête (`node-pi-01` → bascule sur `node-pi-03` après arrêt de Pi 1, documenté dans [`SPRINT5_README.md`](SPRINT5_README.md)).
 
 ---
 
-### Sprint 6 — Authentification Fédérée OAuth2 / OIDC (Google & GitHub) & Liaison Explicite
-* **Objectif :** moderniser la connexion avec Google et GitHub tout en maintenant à 100 % la connexion locale Argon2id et les contrats API existants.
-* **Implémentation clé ([`SPRINT6_README.md`](SPRINT6_README.md)) :**
-  * **Configuration externalisée tolérante ([`OAuth2ClientConfiguration.java`](backend/src/main/java/ma/inpt/cloud/config/OAuth2ClientConfiguration.java), [`ConfigurableClientRegistrationRepository.java`](backend/src/main/java/ma/inpt/cloud/config/ConfigurableClientRegistrationRepository.java)) :** les fournisseurs ne sont enregistrés que si `GOOGLE_CLIENT_ID`/`SECRET` ou `GITHUB_CLIENT_ID`/`SECRET` sont définis (via `.env` ignoré par Git). Sans secrets, le serveur démarre et l'authentification par mot de passe reste pleinement opérationnelle.
-  * **Identités externes ([`OAuthIdentity.java`](backend/src/main/java/ma/inpt/cloud/user/OAuthIdentity.java)) :** table `oauth_identities` avec UUIDv7 et double contrainte d'unicité `(provider, provider_subject)` et `(user_id, provider)`.
-  * **Vérification stricte d'email GitHub ([`GitHubOAuth2UserService.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/GitHubOAuth2UserService.java)) :** appel à `https://api.github.com/user/emails` avec `Authorization: Bearer` et `User-Agent: INPT-Cloud-Platform` pour n'accepter que l'email `primary=true && verified=true`.
+### 4.6. Sprint 6 — Authentification Fédérée OAuth2 / OIDC (Google & GitHub) & Liaison Explicite
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as Utilisateur (Navigateur)
+    participant UI as React SPA (LoginPage / Dashboard)
+    participant Nginx as Nginx TLS (:443)
+    participant Spring as Spring Security 6 OAuth2
+    participant Provider as Google OIDC / GitHub OAuth2
+    participant DB as PostgreSQL 16 (users + oauth_identities)
+    participant Redis as Redis 7 (Session USER_ID)
+
+    User->>UI: Clic "Continue with Google" / "Continue with GitHub"
+    UI->>Nginx: GET /api/auth/oauth2/authorization/{provider}
+    Nginx->>Spring: OAuth2ProviderAvailabilityFilter -> Redirect 302
+    Spring-->>User: Écran de consentement Google / GitHub
+    User->>Provider: Authentification & Consentement
+    Provider-->>Nginx: GET /api/auth/login/oauth2/code/{provider}?code=...&state=...
+    Nginx->>Spring: Échange code -> token + vérification email
+    Spring->>DB: Lookup (provider, provider_subject)
+    alt Nouvel utilisateur (email libre)
+        Spring->>DB: Création User (ACTIVE) + OAuthIdentity
+        Spring->>Redis: Écriture USER_ID (cookie SameSite=Lax)
+        Spring-->>User: 302 -> /dashboard?oauth=success
+    else Email déjà utilisé par compte local non lié
+        Spring-->>User: 302 -> /login?oauth=link-required (Zéro session)
+    end
+```
+
+* **Points architecturaux clés ([`SPRINT6_README.md`](SPRINT6_README.md)) :**
+  * **Routing proxy unifié :** endpoints placés sous `/api/auth/oauth2/authorization/*` et `/api/auth/login/oauth2/code/*` pour traverser Nginx et Vite sans nouvelle règle proxy.
+  * **Configuration tolérante aux secrets absents :** [`OAuth2ClientConfiguration.java`](backend/src/main/java/ma/inpt/cloud/config/OAuth2ClientConfiguration.java) & [`ConfigurableClientRegistrationRepository.java`](backend/src/main/java/ma/inpt/cloud/config/ConfigurableClientRegistrationRepository.java) n'enregistrent Google/GitHub que si `client-id` et `client-secret` sont non vides ; [`OAuth2ProviderAvailabilityFilter.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuth2ProviderAvailabilityFilter.java) redirige proprement vers `/login?oauth=unavailable` sinon.
+  * **Validation stricte GitHub :** [`GitHubOAuth2UserService.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/GitHubOAuth2UserService.java) interroge `https://api.github.com/user/emails` et exige `primary=true && verified=true`.
   * **Politique Anti-Account Takeover ([`OAuthAccountService.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuthAccountService.java)) :**
-    1. Sujet déjà lié → connexion directe si le compte est `ACTIVE`.
-    2. Premier sign-in avec email inédit → création d'un compte `ACTIVE` (mot de passe aléatoire inutilisable encodé Argon2id) + `OAuthIdentity`.
-    3. Email déjà présent sur un compte local non lié → **refus de connexion et de liaison automatique** (`OAuthAccountLinkRequiredException` → `/login?oauth=link-required`).
-    4. Liaison explicite → l'utilisateur doit d'abord se connecter localement, puis appeler `POST /api/auth/link/{provider}` ([`OAuthLinkController.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuthLinkController.java)) avant d'autoriser le fournisseur.
-  * **Pont de session & Protection disponibilité :** [`OAuth2AuthenticationSuccessHandler.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuth2AuthenticationSuccessHandler.java) écrit `USER_ID` en session Redis (`SameSite=Lax` dans [`application.yml`](backend/src/main/resources/application.yml)) ; [`OAuth2ProviderAvailabilityFilter.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuth2ProviderAvailabilityFilter.java) intercepte les fournisseurs absents avant redirection.
-  * **Frontend accessible ([`LoginPage.jsx`](frontend/src/pages/LoginPage.jsx), [`DashboardPage.jsx`](frontend/src/pages/DashboardPage.jsx)) :** boutons `Continue with Google` et `Continue with GitHub`, gestion des paramètres `?oauth=link-required|unavailable|failed|success|linked|link-failed`, carte `Connected Sign-In Providers` avec boutons `Link Google` / `Link GitHub`.
+    * Résolution des utilisateurs récurrents par `(provider, provider_subject)` (jamais par email seul).
+    * Refus de liaison silencieuse si l'email existe déjà (`OAuthAccountLinkRequiredException`).
+    * Liaison explicite uniquement via session locale active (`POST /api/auth/link/{provider}` dans [`OAuthLinkController.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuthLinkController.java) avec fenêtre d'intention de `10 min` dans [`OAuthSessionAttributes.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuthSessionAttributes.java)).
+    * Refus de conflit (`OAuthIdentityConflictException`) si l'identité externe ou son email appartient à un autre compte.
+  * **Pont de session & Cookie :** [`OAuth2AuthenticationSuccessHandler.java`](backend/src/main/java/ma/inpt/cloud/auth/oauth/OAuth2AuthenticationSuccessHandler.java) écrit `AuthService.SESSION_USER_ID_KEY` (`USER_ID`) en session Redis ; `server.servlet.session.cookie.same-site: lax` dans [`application.yml`](backend/src/main/resources/application.yml) permet l'envoi du cookie lors du retour cross-site en `GET`.
+  * **UI React WCAG 2.1 AA :** [`LoginPage.jsx`](frontend/src/pages/LoginPage.jsx) (contraste renforcé, cibles `>= 44px`, `:focus-visible`, messages d'erreur récupérables) et [`DashboardPage.jsx`](frontend/src/pages/DashboardPage.jsx) (carte `Connected Sign-In Providers` avec statut `Linked` et boutons `Link Google` / `Link GitHub`).
 
 ---
 
-## 5. Modèle de Données & Catalogue Complet des APIs
+## 5. Modèle de Données & Persistance Hybride
 
 ### 5.1. Schéma Relationnel PostgreSQL 16 (`authdb`)
 
-| Table | Clé Primaire | Colonnes & Contraintes Principales | Rôle |
-| :--- | :--- | :--- | :--- |
-| **`users`** | `id` (UUIDv7) | `email` (UNIQUE, `254`), `password_hash` (Argon2id), `status` (`AccountStatus`), `failed_login_attempts`, `lockout_until`, `created_at`, `updated_at` | Comptes utilisateurs locaux et OAuth |
-| **`oauth_identities`** | `id` (UUIDv7) | `provider` (`google`/`github`), `provider_subject`, `user_id` (FK → `users.id`), `created_at`, UNIQUE `(provider, provider_subject)`, UNIQUE `(user_id, provider)` | Liaison stable aux fournisseurs OAuth2 |
-| **`virtual_machines`** | `id` (UUIDv7) | `name`, `owner_id`, `os`, `cpu`, `ram_mb`, `disk_gb`, `status` (`VmStatus`), `ip_address`, `ssh_public_key`, `initial_password`, `firewall_rules`, `node_id`, `error_message` | Inventaire multi-tenant des VMs |
-| **`vm_logs`** | `id` (UUIDv7) | `vm_id`, `stage`, `level`, `message`, `timestamp` | Journaux de déploiement CloudWatch-style |
+```mermaid
+erDiagram
+    USERS ||--o{ OAUTH_IDENTITIES : "possède (0..N)"
+    USERS ||--o{ VIRTUAL_MACHINES : "propriétaire (0..N)"
+    VIRTUAL_MACHINES ||--o{ VM_LOGS : "journalise (0..N)"
 
-### 5.2. Endpoints Control Plane (`Spring Boot :8080` via `/api`)
+    USERS {
+        uuid id PK "UUIDv7"
+        varchar email UK "max 254, lowercase"
+        varchar password_hash "Argon2id"
+        varchar status "ACTIVE | PENDING_VERIFICATION"
+        int failed_login_attempts
+        timestamp lockout_until
+        timestamp created_at
+        timestamp updated_at
+    }
 
-| Domaine | Méthode & Route | Accès | Rôle |
-| :--- | :--- | :--- | :--- |
-| **Auth Locale** | `POST /api/auth/register` | Public | Création de compte (`201` / `409` / `400`) |
-| **Auth Locale** | `POST /api/auth/login` | Public | Authentification Argon2id + Bucket4j (`200` / `401` / `403` / `429`) |
-| **Auth Locale** | `POST /api/auth/logout` | Session | Invalidation de session Redis (`200`) |
-| **Auth Locale** | `GET /api/auth/me` | Session | Profil (`email`, `status`) via `USER_ID` (`200` / `401` / `404`) |
-| **OAuth2** | `GET /api/auth/oauth/status` | Public / Session | Booléens `providers` (`google`, `github`) + `linkedProviders` si connecté |
-| **OAuth2** | `GET /api/auth/oauth2/authorization/{provider}` | Public | Redirection OAuth2 (ou `/login?oauth=unavailable` si non configuré) |
-| **OAuth2** | `GET /api/auth/login/oauth2/code/{provider}` | Public | Callback OAuth2/OIDC écrivant `USER_ID` en session Redis |
-| **OAuth2** | `POST /api/auth/link/{provider}` | Session | Pose l'intention de liaison explicite et retourne `authorizationUrl` |
-| **VMs** | `POST /api/vms`, `GET /api/vms`, `GET /api/vms/{id}` | Session | Provisionnement et consultation multi-tenant |
+    OAUTH_IDENTITIES {
+        uuid id PK "UUIDv7"
+        varchar provider "google | github"
+        varchar provider_subject "sub | id"
+        uuid user_id FK
+        timestamp created_at
+    }
+
+    VIRTUAL_MACHINES {
+        uuid id PK "UUIDv7"
+        varchar name
+        uuid owner_id FK
+        varchar os
+        int cpu
+        int ram_mb
+        int disk_gb
+        varchar status "PENDING..TERMINATED"
+        varchar ip_address
+        varchar ssh_public_key
+        varchar initial_password
+        varchar firewall_rules
+        varchar node_id
+        varchar error_message
+    }
+
+    VM_LOGS {
+        uuid id PK
+        uuid vm_id FK
+        varchar stage
+        varchar level
+        varchar message
+        timestamp timestamp
+    }
+```
+
+### 5.2. Persistance Locale sur Chaque Raspberry Pi (`/var/lib/inpt-cloud/`)
+
+```text
+/var/lib/inpt-cloud/
+├── cluster_peers.json              # Registre P2P persisté et synchronisé par Gossip
+├── images/                         # Images Golden en lecture seule (partagées CoW)
+│   ├── alpine-base.qcow2
+│   ├── debian-base.qcow2
+│   └── ubuntu-base.qcow2
+└── vms/
+    └── <VM_UUID>/
+        ├── disk.qcow2              # Disque différentiel CoW (< 0.2s)
+        ├── user-data               # Configuration Cloud-Init
+        ├── seed.iso                # ISO Cloud-Init générée par cloud-localds
+        ├── console.sock            # Socket série UNIX QEMU
+        ├── qemu.pid                # PID du processus qemu-system-aarch64
+        └── vm.conf                 # Métadonnées (ID, NAME, OS, CPU, RAM_MB, DISK_GB, IP, NODE, STATUS)
+```
+
+---
+
+## 6. Catalogue Exhaustif des APIs & Protocoles
+
+### 6.1. Control Plane REST (`https://localhost/api/...`)
+
+| Domaine | Méthode & Route | Accès | Statuts / Contrat |
+| :--- | :--- | :---: | :--- |
+| **Auth Locale** | `POST /api/auth/register` | Public | `201` email / `409` doublon / `400` mot de passe proche de l'email / `422` validation |
+| **Auth Locale** | `POST /api/auth/login` | Public | `200` `{email}` + cookie Redis `USER_ID` / `401` / `403` inactif / `429` Bucket4j |
+| **Auth Locale** | `POST /api/auth/logout` | Session | `200` invalidation session Redis |
+| **Auth Locale** | `GET /api/auth/me` | Session | `200` `{email, status}` / `401` / `404` |
+| **OAuth2** | `GET /api/auth/oauth/status` | Public / Session | `200` `{providers: {google, github}, linkedProviders: [...]}` (zéro secret) |
+| **OAuth2** | `GET /api/auth/oauth2/authorization/{provider}` | Public | `302` vers Google/GitHub ou `/login?oauth=unavailable` |
+| **OAuth2** | `GET /api/auth/login/oauth2/code/{provider}` | Public | Callback → création/résolution compte → `USER_ID` en Redis → `302 /dashboard` |
+| **OAuth2** | `POST /api/auth/link/{provider}` | Session | `200` `{authorizationUrl}` / `401` / `403` / `400` / `503` |
+| **VMs** | `POST /api/vms`, `GET /api/vms`, `GET /api/vms/{id}` | Session | Provisionnement (quota 5 VMs) et lecture isolée par `ownerId` |
 | **VMs** | `POST /api/vms/{id}/start\|stop\|restart`, `DELETE /api/vms/{id}` | Session | Cycle de vie KVM |
-| **VMs** | `GET /api/vms/{id}/logs`, `POST /api/vms/{id}/exec` | Session | Streaming des logs et console Web SSH |
+| **VMs** | `GET /api/vms/{id}/logs`, `POST /api/vms/{id}/exec` | Session | Streaming logs `VmLogDto` & exécution Web SSH |
+| **Cluster** | `GET /api/vms/cluster/nodes`, `GET /api/vms/cluster/capacity` | Session / Proxy | Agrégation de la flotte Raspberry Pi |
 
-### 5.3. Endpoints Cluster P2P (`cluster-node :5000` via Cloudflare)
+### 6.2. Plan Edge P2P (`https://master.aslouneyahya.com/...`)
 
-| Méthode & Route | Protection | Rôle |
-| :--- | :--- | :--- |
-| `GET /health` | Public | Télémétrie matérielle du nœud répondant |
-| `GET /`, `GET /dashboard` | Public | Dashboard Web P2P consolidé avec mise en évidence `HÔTE ACTIF` |
-| `GET /api/cluster/nodes`, `/api/cluster/capacity`, `/api/cluster/vms` | Public | Topologie, capacité cumulée et VMs agrégées du cluster |
-| `POST /vms`, `POST /vms/{id}/action`, `DELETE /vms/{id}`, `POST /vms/{id}/exec` | Local / Cluster | Exécution locale ou routage vers le pair hébergeant |
-| `POST /api/nodes/register`, `POST /api/nodes/heartbeat` | `X-Cluster-Token` | Enrôlement, télémétrie 5s et synchronisation Gossip |
-| `POST /api/nodes/{node_id}/poll`, `POST /api/nodes/tasks/{task_id}/complete` | `X-Cluster-Token` | File de tâches distribuée avec Watchdog |
-
----
-
-## 6. Cartographie Complète du Code Source
-
-| Dossier | Fichiers Clés | Rôle |
-| :--- | :--- | :--- |
-| **`nginx/`** | `nginx.conf` | Reverse proxy TLS 1.2/1.3, headers sécurité, routage `/api/` et WebSocket Vite |
-| **`backend/.../auth/`** | `AuthController.java`, `AuthService.java`, `RateLimitService.java`, `dto/*` | Authentification locale Argon2id, Bucket4j, session `USER_ID` |
-| **`backend/.../auth/oauth/`** | `OAuthAccountService.java`, `GitHubOAuth2UserService.java`, `OAuthLinkController.java`, `OAuth2ProviderAvailabilityFilter.java`, `OAuth2AuthenticationSuccessHandler.java`, `OAuth2AuthenticationFailureHandler.java`, `OAuthSessionAttributes.java` | Flux Google/GitHub OAuth2, validation emails, liaison explicite et pont Redis |
-| **`backend/.../config/`** | `SecurityConfig.java`, `OAuth2ClientConfiguration.java`, `ConfigurableClientRegistrationRepository.java` | Chaîne Spring Security 6, CORS, headers et enregistrement conditionnel OAuth2 |
-| **`backend/.../user/`** | `User.java`, `UserRepository.java`, `AccountStatus.java`, `OAuthIdentity.java`, `OAuthIdentityRepository.java` | Modèle utilisateurs & identités externes (UUIDv7) |
-| **`backend/.../vm/`** | `VmController.java`, `VmService.java`, `Vm.java`, `VmLog.java`, `VmRepository.java`, `VmLogRepository.java` | Orchestration métier des VMs, quotas, logs et Web SSH |
-| **`frontend/src/`** | `App.jsx`, `api/auth.js`, `api/vms.js`, `pages/LoginPage.jsx`, `pages/DashboardPage.jsx`, `components/VmManager.jsx`, `components/VmLiveLogsModal.jsx`, `components/VmTerminalModal.jsx` | Portail React 18 (login hybride, liaison providers, gestion VMs, logs, terminal) |
-| **`cluster-node/`** | `app/main.py`, `app/mesh.py`, `app/dashboard.py`, `app/image_manager.py`, `app/schemas.py`, `app/config.py`, `install_node.sh`, `scripts/*.sh` | Démon universel P2P, Gossip, GC TTL 180s, KVM/QCOW2/Cloud-Init, `cloudflared` |
-| **`tests/` & `backend/src/test/`** | 4 fichiers Python (`test_*.py`) + 8 fichiers JUnit 5 (`*Test.java`) | 46 tests automatisés (19 Python + 27 Java) |
+| Méthode & Route | Auth | Description |
+| :--- | :---: | :--- |
+| `GET /health` | Public | Télémétrie hardware du nœud physique répondant (`ClusterHealthResponse`) |
+| `GET /`, `GET /dashboard` | Public | Dashboard Web P2P sombre avec badge `HÔTE ACTIF` et modale d'inspection nœud |
+| `GET /api/cluster/nodes`, `/api/cluster/capacity`, `/api/cluster/vms` | Public | État consolidé des pairs, capacité globale (`ClusterCapacityResponse`) et VMs |
+| `POST /vms`, `POST /vms/{id}/action`, `DELETE /vms/{id}`, `POST /vms/{id}/exec` | Local / Cluster | Exécution KVM locale ou routage via `PeerMesh.forward_request()` |
+| `POST /api/nodes/register`, `POST /api/nodes/heartbeat` | `X-Cluster-Token` | Enrôlement et diffusion 5s avec échange Gossip de la table `peers` |
+| `POST /api/nodes/{node_id}/poll`, `POST /api/nodes/tasks/{task_id}/complete` | `X-Cluster-Token` | File de tâches dédiée/partagée avec reprise Watchdog (`18s`) |
 
 ---
 
-## 7. Journal des Problèmes Rencontrés & Solutions d'Ingénierie
+## 7. Cartographie Complète du Code Source
 
-| # | Problème | Cause Racine | Solution Retenue |
+| Dossier | Fichiers Principaux | Responsabilité |
+| :--- | :--- | :--- |
+| **`nginx/`** | `nginx.conf` | Terminaison TLS 1.2/1.3, HSTS/CSP, proxy `/api/` et WebSocket `/` |
+| **`backend/.../auth/`** | `AuthController.java`, `AuthService.java`, `RateLimitService.java`, `dto/{ApiResponse,LoginRequest,RegisterRequest}.java` | Auth Argon2id, Bucket4j, validation Bean Validation, session `USER_ID` |
+| **`backend/.../auth/oauth/`** | `OAuthAccountService.java`, `GitHubOAuth2UserService.java`, `OAuthLinkController.java`, `OAuth2ProviderAvailabilityFilter.java`, `OAuth2AuthenticationSuccessHandler.java`, `OAuth2AuthenticationFailureHandler.java`, `OAuthSessionAttributes.java`, 3 exceptions dédiées | OAuth2/OIDC Google & GitHub, vérification email, liaison explicite et pont Redis |
+| **`backend/.../config/`** | `SecurityConfig.java`, `OAuth2ClientConfiguration.java`, `ConfigurableClientRegistrationRepository.java` | Chaîne Spring Security 6, CORS, headers et enregistrement conditionnel |
+| **`backend/.../user/`** | `User.java`, `UserRepository.java`, `AccountStatus.java`, `OAuthIdentity.java`, `OAuthIdentityRepository.java` | Entités JPA utilisateurs et identités externes (UUIDv7) |
+| **`backend/.../vm/`** | `VmController.java`, `VmService.java`, `Vm.java`, `VmStatus.java`, `VmLog.java`, `VmRepository.java`, `VmLogRepository.java`, `dto/*` | Gestion cycle de vie VMs, quotas, logs et console Web SSH |
+| **`frontend/src/`** | `App.jsx`, `api/{auth,vms}.js`, `pages/{LoginPage,DashboardPage}.jsx`, `components/{VmManager,VmLiveLogsModal,VmTerminalModal}.jsx` | SPA React 18 (login hybride, gestion providers, VMs, logs, terminal) |
+| **`cluster-node/`** | `app/{main,mesh,dashboard,image_manager,schemas,config}.py`, `install_node.sh`, `inpt-node.service`, `scripts/{check_health,provision_kvm,power_kvm,deprovision_kvm,exec}.sh` | Démon P2P homogène, Gossip, GC TTL 180s, KVM/QCOW2/Cloud-Init, `cloudflared` |
+| **`master-node/` & `worker-node/`** | `ha.py`, `nodes.py`, `agent.py`, `simulate_multi_workers.py` | Implémentation historique Sprint 4, module HA Multi-Master et simulateur N-workers |
+| **`tests/` & `backend/src/test/`** | 4 suites Python (`test_*.py`) + 8 suites JUnit 5 (`*Test.java`) | 46 tests automatisés couvrant Auth, OAuth2, Pool P2P, Gossip, GC et HA |
+
+---
+
+## 8. Journal des Problèmes Rencontrés & Résolutions d'Ingénierie
+
+| # | Incident / Blocage | Cause Racine Identifiée | Solution Appliquée |
 | :-: | :--- | :--- | :--- |
-| 1 | **AP Isolation Wi-Fi INPT** | Blocage des paquets inter-clients sur le LAN universitaire | Communications sortantes HTTPS via Cloudflare Tunnel (*Long-Polling* + Gossip) |
-| 2 | **Erreurs APT 404 & blocages IPv6** | Dépôts Debian Bullseye obsolètes et IPv6 défaillant sur le Wi-Fi | `Acquire::ForceIPv4 "true"`, désactivation `security.debian.org`, purge `/var/lib/apt/lists/*` |
-| 3 | **HTTP 502 lors de l'arrêt partiel d'un Pi** | Stopper `inpt-node` en laissant `cloudflared` actif routait vers un port 5000 fermé | Arrêt conjoint de `inpt-node` et `cloudflared` lors des crash-tests → bascule Edge instantanée |
-| 4 | **Split-Brain entre répliques Cloudflare** | Round-Robin Cloudflare envoyait les heartbeats sur des Pis distincts sans partage | Protocole **Gossip** (`merge_peers`) fusionnant les tables de pairs à chaque heartbeat |
-| 5 | **Nœud fantôme `worker-pi-02` sur l'UI** | Ancien daemon Worker Sprint 4 resté actif sur le Pi 3 + masquage UI `.replace()` | Suppression du démon sur Pi 3, affichage brut `node_id` et **GC TTL 180s** (`purge_stale_peers`) |
-| 6 | **Routes OAuth hors du proxy `/api`** | Nginx et Vite ne transmettent que `/api/` au backend | URI OAuth2 configurées sous `/api/auth/oauth2/**` et `/api/auth/login/oauth2/code/*` |
-| 7 | **Session OAuth non reconnue par `/me`** | `/api/auth/me` lit l'attribut `USER_ID` et `SameSite=Strict` bloque le retour cross-site | `OAuth2AuthenticationSuccessHandler` écrit `USER_ID` + `same-site: lax` dans `application.yml` |
-| 8 | **`BeanCreationException` & HTTP 500 OAuth** | Double constructeur sans `@Autowired` dans `GitHubOAuth2UserService` + absence de secrets | `@Autowired` ajouté + `OAuth2ProviderAvailabilityFilter` redirigeant vers `/login?oauth=unavailable` |
+| 1 | **Blocage LAN inter-nœuds sur le campus** | Politique *AP Client Isolation* du Wi-Fi INPT | Communications 100 % sortantes HTTPS via Cloudflare Tunnel (*Outbound Task Queue* + Gossip) |
+| 2 | **Échecs `apt-get` 404 & IPv6 sur Raspberry Pi** | Miroir `bullseye-security` déprécié et IPv6 défaillant sur le réseau | `Acquire::ForceIPv4 "true"`, désactivation du dépôt obsolète, purge `/var/lib/apt/lists/*` |
+| 3 | **HTTP 502 lors du test de panne Pi 1** | Arrêt de `inpt-node` seul en laissant `cloudflared` actif (routage vers `:5000` fermé) | Arrêt conjoint de `inpt-node` et `cloudflared` → bascule Edge instantanée vers Pi 2 / Pi 3 |
+| 4 | **Split-Brain sous Cloudflare Round-Robin** | Heartbeats distribués sur différents Pi sans partage d'état | Protocole **Gossip (`merge_peers`)** renvoyant et fusionnant la table `peers` à chaque heartbeat |
+| 5 | **Nœud fantôme `worker-pi-02` sur le dashboard** | Ancien daemon Sprint 4 resté actif sur Pi 3 + masquage UI `.replace("worker-", "node-")` | Arrêt du vieux service sur Pi 3, affichage brut du `node_id` et **GC TTL 180s** (`purge_stale_peers`) |
+| 6 | **Chemins `/oauth2/**` non routés par les proxys** | Nginx et Vite ne transfèrent que `/api/` vers Spring Boot | Routes OAuth2 placées sous `/api/auth/oauth2/**` et `/api/auth/login/oauth2/code/*` |
+| 7 | **Session OAuth ignorée par `/me` & cookie perdu** | `/me` lit `USER_ID` (pas seulement le principal) et `SameSite=Strict` bloque le retour `GET` | `OAuth2AuthenticationSuccessHandler` écrit `USER_ID` + `same-site: lax` dans `application.yml` |
+| 8 | **`BeanCreationException` & 500 sans secrets OAuth** | Double constructeur sans `@Autowired` dans `GitHubOAuth2UserService` + absence de secrets | `@Autowired` ajouté + `OAuth2ProviderAvailabilityFilter` redirigeant vers `/login?oauth=unavailable` |
 
 ---
 
-## 8. Matrice de Validation, Tests Automatisés & Preuves Visuelles
+## 9. Matrice de Validation, Tests Automatisés & Preuves Visuelles
 
-### 8.1. Tests Automatisés (46 / 46 Réussis)
-* **Backend Spring Boot & OAuth2 (27 / 27 — `mvn test` dans `maven:3.9-eclipse-temurin-21`) :**
-  * [`AuthControllerRegressionTest`](backend/src/test/java/ma/inpt/cloud/auth/AuthControllerRegressionTest.java) (3 tests) : non-régression `/register`, `/login`, `/logout`, `/me`.
-  * [`OAuthFlowWebMvcTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuthFlowWebMvcTest.java) (4 tests) : redirections Google/GitHub, non-fuite des secrets, liaison authentifiée.
-  * [`UnconfiguredOAuthWebMvcTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/UnconfiguredOAuthWebMvcTest.java) (1 test) : repli sûr sans secrets OAuth.
-  * [`OAuthAccountServiceTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuthAccountServiceTest.java) (5 tests) : création 1er login, refus liaison silencieuse, résolution stable, conflits.
-  * [`GitHubOAuth2UserServiceTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/GitHubOAuth2UserServiceTest.java) (3 tests) : sélection email `primary+verified`, rejet email non vérifié, erreurs API.
-  * [`OAuth2AuthenticationSuccessHandlerTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuth2AuthenticationSuccessHandlerTest.java) (7 tests) & [`OAuth2AuthenticationFailureHandlerTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuth2AuthenticationFailureHandlerTest.java) (2 tests).
-  * [`OAuth2ClientConfigurationTest`](backend/src/test/java/ma/inpt/cloud/config/OAuth2ClientConfigurationTest.java) (2 tests).
-* **Cluster P2P, Pool Décentralisé & HA (19 / 19 — `python -m unittest discover -s tests -p "test_*.py"`) :**
-  * [`test_us51_multi_worker_scaleout.py`](tests/test_us51_multi_worker_scaleout.py) (3 tests), [`test_us52_decentralized_pool.py`](tests/test_us52_decentralized_pool.py) (5 tests), [`test_ha_leader_election.py`](tests/test_ha_leader_election.py) (5 tests), [`test_unified_peer_node.py`](tests/test_unified_peer_node.py) (6 tests dont Gossip et TTL Reaper).
-* **Frontend Production Build (`npm run build`) :** `95 modules transformed` en `1.95s`.
+### 9.1. Suites de Tests Automatisés (46 / 46 Réussis)
 
-### 8.2. Galeries de Captures d'Écran Vérifiées
-* **Sprints 1–3 (Login, VMs, Docker, Cloudflare, Logs, Web SSH) :** [`README.md`](README.md) (`screenshots/*.png|jpeg`).
-* **Sprint 4 (Cluster KVM Master/Worker — 8 captures) :** [`SPRINT4_README.md`](SPRINT4_README.md) / [`screenshots/sprint4/README.md`](screenshots/sprint4/README.md).
-* **Sprint 5 (Cluster 100 % P2P & Chaos Failover — 2 captures) :** [`SPRINT5_README.md`](SPRINT5_README.md) / [`screenshots/sprint5/README.md`](screenshots/sprint5/README.md).
-* **Sprint 6 (Google OIDC & GitHub OAuth2 End-to-End — 5 captures) :** [`SPRINT6_README.md`](SPRINT6_README.md) / [`screenshots/sprint6/README.md`](screenshots/sprint6/README.md).
+| Suite | Cible | Nb Tests | Résultat |
+| :--- | :--- | :---: | :---: |
+| [`AuthControllerRegressionTest`](backend/src/test/java/ma/inpt/cloud/auth/AuthControllerRegressionTest.java) | Contrats `/register`, `/login`, `/logout`, `/me` | 3 | **PASS** |
+| [`OAuthFlowWebMvcTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuthFlowWebMvcTest.java) | Redirections Google/GitHub, `/oauth/status`, `/link/{provider}` | 4 | **PASS** |
+| [`UnconfiguredOAuthWebMvcTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/UnconfiguredOAuthWebMvcTest.java) | Repli sûr quand les secrets OAuth sont absents | 1 | **PASS** |
+| [`OAuthAccountServiceTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuthAccountServiceTest.java) | 1er sign-in, refus liaison silencieuse, conflits | 5 | **PASS** |
+| [`GitHubOAuth2UserServiceTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/GitHubOAuth2UserServiceTest.java) | Email `primary+verified`, rejet non vérifié, erreurs API | 3 | **PASS** |
+| [`OAuth2AuthenticationSuccessHandlerTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuth2AuthenticationSuccessHandlerTest.java) | Pont `USER_ID`, liaison explicite, rejets | 7 | **PASS** |
+| [`OAuth2AuthenticationFailureHandlerTest`](backend/src/test/java/ma/inpt/cloud/auth/oauth/OAuth2AuthenticationFailureHandlerTest.java) | Échec login vs échec liaison sans casser session locale | 2 | **PASS** |
+| [`OAuth2ClientConfigurationTest`](backend/src/test/java/ma/inpt/cloud/config/OAuth2ClientConfigurationTest.java) | Enregistrement conditionnel et URI `/api/auth/...` | 2 | **PASS** |
+| [`test_us51_multi_worker_scaleout.py`](tests/test_us51_multi_worker_scaleout.py) | Enrôlement multi-workers & agrégation capacité | 3 | **PASS** |
+| [`test_us52_decentralized_pool.py`](tests/test_us52_decentralized_pool.py) | Pool partagé, RAM-aware claiming & Watchdog | 5 | **PASS** |
+| [`test_ha_leader_election.py`](tests/test_ha_leader_election.py) | Détection panne, jitter backoff & anti split-brain | 5 | **PASS** |
+| [`test_unified_peer_node.py`](tests/test_unified_peer_node.py) | Maillage P2P, Gossip `merge_peers` & GC `purge_stale_peers` | 6 | **PASS** |
+
+* **Build Frontend Production (`vite build`) :** `95 modules transformed` en `1.95s`.
+* **Vérifications Live End-to-End :**
+  * **Cluster P2P (`https://master.aslouneyahya.com`) :** 3 Raspberry Pi 4 actifs, arrêt de `node-pi-01` → bascule transparente vers `node-pi-03` (VMs KVM actives préservées).
+  * **OAuth2 (`https://localhost`) :** connexion locale `admin@inpt.ac.ma`, **Google Sign-In**, **GitHub Sign-In** et carte `Connected Sign-In Providers` validés en navigateur.
+
+### 9.2. Index des Rapports & Galeries de Preuves
+* **Vue d'ensemble & Démarrage rapide :** [`README.md`](README.md)
+* **Product Backlog Agile :** [`BACKLOG.md`](BACKLOG.md)
+* **Sprint 4 (Cluster KVM Multi-Nœuds — 8 captures) :** [`SPRINT4_README.md`](SPRINT4_README.md) • [`screenshots/sprint4/README.md`](screenshots/sprint4/README.md)
+* **Sprint 5 (Cluster 100 % P2P & Failover — 2 captures) :** [`SPRINT5_README.md`](SPRINT5_README.md) • [`screenshots/sprint5/README.md`](screenshots/sprint5/README.md)
+* **Sprint 6 (Google OIDC & GitHub OAuth2 — 5 captures) :** [`SPRINT6_README.md`](SPRINT6_README.md) • [`screenshots/sprint6/README.md`](screenshots/sprint6/README.md)
+* **Architecture HA Multi-Master :** [`docs/MULTI_MASTER_HA.md`](docs/MULTI_MASTER_HA.md)
 
 ---
 
-## 9. Perspectives d'Évolution (Sprint 7)
+## 10. Limites Connues & Perspectives d'Évolution (Sprint 7)
 
-Consignées dans [`BACKLOG.md`](BACKLOG.md) à titre d'améliorations continues :
-1. Implémentation de `POST /api/nodes/{node_id}/delete` avec propagation de *tombstones* Gossip dans `cluster-node/app/main.py` pour le retrait manuel instantané d'un pair `OFFLINE` (en complément du GC automatique à 180s).
-2. Détection de l'IP physique LAN réelle (`eth0`/`wlan0`) dans les heartbeats `cluster-node` au lieu de `127.0.0.1` à travers Cloudflare Tunnel.
-3. Validation de bout en bout des appels `VmService` du Control Plane Docker vers le maillage P2P `cluster-node`.
+Consignées dans [`BACKLOG.md`](BACKLOG.md) pour la phase de durcissement continu :
+1. **Suppression manuelle P2P (`POST /api/nodes/{node_id}/delete`) :** porter cette route (présente dans `master-node/app/main.py`) vers `cluster-node/app/main.py` avec propagation de *tombstones* Gossip pour le bouton `🗑️` (en complément du GC automatique à 180s).
+2. **Remontée de l'IP LAN physique réelle (`eth0`/`wlan0`) :** remplacer `127.0.0.1` dans les heartbeats `cluster-node` lors des appels via Cloudflare Tunnel.
+3. **Couplage bout-en-bout `VmService` ↔ `cluster-node` :** valider le provisionnement, le contrôle d'alimentation et le Web SSH depuis le portail React/Spring Boot directement sur le maillage P2P complet.
