@@ -18,7 +18,9 @@
 7. [Cartographie Complète du Code Source](#7-cartographie-complète-du-code-source)
 8. [Journal des Problèmes Rencontrés & Résolutions d'Ingénierie](#8-journal-des-problèmes-rencontrés--résolutions-dingénierie)
 9. [Matrice de Validation, Tests Automatisés & Preuves Visuelles](#9-matrice-de-validation-tests-automatisés--preuves-visuelles)
-10. [Limites Connues & Perspectives d'Évolution (Sprint 7)](#10-limites-connues--perspectives-dévolution-sprint-7)
+10. [Spécifications Algorithmiques Internes (P2P, KVM & OAuth2)](#10-spécifications-algorithmiques-internes-p2p-kvm--oauth2)
+11. [Annexe Opérationnelle : Runbook de Déploiement & Maintenance](#11-annexe-opérationnelle--runbook-de-déploiement--maintenance)
+12. [Limites Connues & Perspectives d'Évolution (Sprint 7)](#12-limites-connues--perspectives-dévolution-sprint-7)
 
 ---
 
@@ -394,7 +396,93 @@ erDiagram
 
 ---
 
-## 10. Limites Connues & Perspectives d'Évolution (Sprint 7)
+## 10. Spécifications Algorithmiques Internes (P2P, KVM & OAuth2)
+
+### 10.1. Ordonnanceur Décentralisé & File de Tâches (`PeerMesh` dans `cluster-node/app/mesh.py`)
+1. **Placement (*Least-Loaded Scheduler* — `schedule_best_node`) :**
+   * Agrège le nœud local (`get_health()`) et tous les pairs connus (`self.peers`), en exécutant d'abord `purge_stale_peers(180.0)`.
+   * Si `target_node_id` est fourni et `ONLINE`, route vers ce nœud (`is_local = (n["node_id"] == self.node_id)`).
+   * Sinon, filtre les pairs `ONLINE` disposant d'au moins `ram_mb` libres (`ram_total_mb - ram_used_mb >= ram_mb`), puis trie par `ram_usage_pct` croissant ; à défaut de candidat distant, bascule sur le nœud local.
+2. **Découverte d'instance (`find_node_for_vm`) :**
+   * Inspecte d'abord le disque local (`/var/lib/inpt-cloud/vms/<vm_id>/vm.conf`).
+   * Sinon, parcourt les listes `hosted_vms` diffusées dans les heartbeats des pairs (`vm_id` ou `name`) pour identifier le propriétaire exact.
+3. **Propagation des ordres & Watchdog (`forward_request`, `poll_tasks`, `_recover_stalled_tasks`) :**
+   * Chaque opération distante génère un `task_id` UUIDv4 et un `threading.Event` (timeout `25.0s`).
+   * Si le pair cible est `ONLINE`, la tâche entre dans `pending_tasks[target_node_id]`, sinon dans `shared_tasks`.
+   * Les pairs scrutent localement puis via `POST /api/nodes/{node_id}/poll`. Toute tâche réclamée dans `claimed_tasks` depuis plus de **`18.0s`** sans acquittement est automatiquement remise en tête de `shared_tasks` par `_recover_stalled_tasks()`.
+
+### 10.2. Convergence Gossip & Garbage Collector TTL (`mesh.py` & `main.py`)
+* **Diffusion Heartbeat (`peer_heartbeat_broadcast_loop`) :** toutes les `5s`, chaque nœud lit ses sondes matérielles et ses VMs locales (`dashboard.get_deployed_vms()`), met à jour son registre local et envoie `POST https://master.aslouneyahya.com/api/nodes/heartbeat`.
+* **Synchronisation Gossip (`merge_peers`) :** la réponse HTTP `200 OK` du heartbeat embarque le dictionnaire `peers` du nœud atteint par Cloudflare. Le récepteur ignore son propre `node_id`, rejette tout pair dont `last_heartbeat` date de plus de **`180.0s`**, ajoute les pairs inconnus et met à jour les pairs existants uniquement si l'horodatage distant est strictement plus récent (`r_hb > l_hb`).
+* **Détection de panne & Purge :** un pair est affiché `OFFLINE` dès **`45s`** sans heartbeat dans `get_all()`, puis supprimé définitivement de `self.peers` et de `/var/lib/inpt-cloud/cluster_peers.json` au bout de **`180s`** par `purge_stale_peers()`.
+
+### 10.3. Pipeline Asynchrone de Provisionnement (`VmService.java` & `provision_kvm.sh`)
+1. **Côté Spring Boot (`VmService.createVm`) :**
+   * Vérifie `countByOwnerIdAndStatusNot(ownerId, TERMINATED) < 5`, l'OS dans `SUPPORTED_OS`, et la présence d'une clé SSH ou mot de passe initial.
+   * Persiste l'entité `Vm` en `PROVISIONING` (`UUIDv7`) + log `VALIDATION`, puis lance `triggerAsyncProvisioning(vmId)` via `CompletableFuture.runAsync`.
+   * Après `1000ms` (commit transactionnel), journalise séquentiellement `RESOURCE_ALLOCATION`, `STORAGE_INIT`, `CLOUD_INIT`, `NETWORK_SETUP`, `DISPATCHING_NODE`, puis appelle `POST ${MASTER_NODE_URL}/vms` (header `X-Cluster-Token`, timeout `60s`). En cas d'exception, enregistre `PROVISIONING_FAILED` + `ROLLBACK` et passe la VM à `FAILED`.
+2. **Côté Hyperviseur (`provision_kvm.sh`) :**
+   * Contrôle `AVAIL_RAM=$(free -m | awk '/^Mem:/{print $7}')` (exit `2` si insuffisant).
+   * Crée le disque différentiel `qemu-img create -f qcow2 -b "$BASE_IMG" -F qcow2 "$DISK_IMG" "${DISK}G"`.
+   * Calcule l'IP privée déterministe par hôte : `SUBNET_OCTET = (16#${md5_hostname:0:2} % 100) + 1`, `IP = 10.244.${SUBNET_OCTET}.<10..159>`.
+   * Génère `user-data` (`#cloud-config` avec `ssh_authorized_keys`, `plain_text_passwd`, `ssh_pwauth: true`) et `seed.iso` (`cloud-localds`), puis démarre `qemu-system-aarch64` en mode démon (`-daemonize -pidfile qemu.pid`).
+   * **Isolation Web SSH (`exec.sh`) :** vérifie `STATUS=RUNNING` dans `vm.conf`, puis tente `nc -z -w 1 "$VM_IP" 22` → `ssh root@$VM_IP "$CMD"`, sinon `socat - "UNIX-CONNECT:$CONSOLE_SOCK"`, sinon contrôle `qemu.pid` actif.
+
+### 10.4. Sécurité OAuth2 & Nettoyage de Session (`OAuthSessionAttributes`)
+* **Fenêtre d'intention de liaison :** `POST /api/auth/link/{provider}` enregistre `OAUTH_LINK_USER_ID`, `OAUTH_LINK_PROVIDER` et `OAUTH_LINK_REQUESTED_AT`, valides **`10 minutes`** (`LINK_INTENT_MAX_AGE_MILLIS = 600_000`).
+* **Nettoyage strict des échecs :** `OAuthSessionAttributes.clearRejectedProviderAuthentication()` vide `SecurityContextHolder`, retire `SPRING_SECURITY_CONTEXT`, et **invalide la session HTTP** si aucun `USER_ID` local n'était présent — empêchant toute session anonyme résiduelle après refus ou annulation.
+* **Validation des payloads (`schemas.py` & DTOs Java) :**
+  * `RegisterRequest` : `@Email`, mot de passe `8–128` caractères.
+  * `VmProvisionRequest` : `name` `3–50` caractères, `cpu` `1–4`, `ram_mb` `128–4096`, `disk_gb` `1–100`.
+
+---
+
+## 11. Annexe Opérationnelle : Runbook de Déploiement & Maintenance
+
+### 11.1. Déploiement du Control Plane (Poste / Serveur Docker)
+```bash
+# 1. Configurer les secrets locaux (OAuth2 optionnel)
+cp .env.example .env
+
+# 2. Construire et démarrer les 5 services (Nginx, Backend, Frontend, PostgreSQL, Redis)
+docker compose up -d --build
+
+# 3. (Optionnel) Initialiser les comptes de démonstration (admin@inpt.ma / demo@inpt.ma)
+docker compose run --rm -e SPRING_PROFILES_ACTIVE=seed backend
+
+# 4. Vérifier la santé des services et de l'état OAuth
+docker compose ps
+curl -k -s https://localhost/api/auth/oauth/status
+```
+
+### 11.2. Provisionnement d'un Nœud Pair Raspberry Pi 4 (`cluster-node`)
+```bash
+# Sur chaque Raspberry Pi 4 (ARM64) :
+git clone https://github.com/AslouneYahya/cloud-platform-inpt.git ~/cloud-platform-inpt
+cd ~/cloud-platform-inpt/cluster-node
+sudo ./install_node.sh node-pi-01 5000
+
+# Vérifier les démons système et le maillage P2P :
+sudo systemctl status inpt-node.service cloudflared.service
+curl -s https://master.aslouneyahya.com/health
+curl -s https://master.aslouneyahya.com/api/cluster/nodes
+```
+
+### 11.3. Exécution Complète des Tests Automatisés
+```bash
+# Backend Spring Boot + OAuth2 (27 tests dans Docker)
+docker run --rm -v "${PWD}/backend:/app" -w /app maven:3.9-eclipse-temurin-21 mvn test
+
+# Frontend React / Vite (Build de production)
+docker exec projetdinnovation-frontend-1 npm run build
+
+# Cluster P2P, Pool Décentralisé & HA (19 tests Python)
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+---
+
+## 12. Limites Connues & Perspectives d'Évolution (Sprint 7)
 
 Consignées dans [`BACKLOG.md`](BACKLOG.md) pour la phase de durcissement continu :
 1. **Suppression manuelle P2P (`POST /api/nodes/{node_id}/delete`) :** porter cette route (présente dans `master-node/app/main.py`) vers `cluster-node/app/main.py` avec propagation de *tombstones* Gossip pour le bouton `🗑️` (en complément du GC automatique à 180s).
